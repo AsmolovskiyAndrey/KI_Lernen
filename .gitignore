@@ -1,0 +1,19 @@
+# Dependencies and build output (all subprojects)
+node_modules/
+dist/
+build/
+target/
+__pycache__/
+.venv/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and OS/editor files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
