@@ -472,3 +472,34 @@ None
 - Клик по виду в цепочке эволюции ничего не делает (не просили).
 
 Коммит не делаю, пока вы не попросите.
+
+## Deploy
+
+### Prompt
+
+проект, например, в GitHub Pages, и потом добавь в node.md информацию об этом.
+
+### Як задеплоєно
+
+- Хостинг: GitHub Pages, деплой через GitHub Actions.
+- Workflow: `.github/workflows/deploy-pokemon.yml` у корені репозиторію `KI_Lernen` (коміт `53262bc`).
+- Запуск: автоматично після `push` у `main`, якщо змінилися файли в `claude-playground/hausaufgabe1_pokemon/**` або сам workflow; вручну — Actions → «Deploy Pokémon catalog to GitHub Pages» → «Run workflow».
+- Кроки: `actions/checkout@v7` → `actions/setup-node@v7` (Node 24) → `corepack enable` → `yarn install --immutable` → `yarn build --base=/KI_Lernen/` → `actions/upload-pages-artifact@v5` (`dist`) → `actions/deploy-pages@v5`.
+- `base` передається тільки в CI прапорцем `--base`; `vite.config.ts` не змінювався, локальні `yarn dev` і `yarn build` працюють як раніше.
+- Одноразове налаштування вручну: Settings → Pages → «Build and deployment → Source» = «GitHub Actions».
+- Локальна збірка з base у Git Bash на Windows: `MSYS_NO_PATHCONV=1 yarn build --base=/KI_Lernen/`, інакше шлях перетворюється на `/Program Files/Git/KI_Lernen/`.
+- Перший запуск: https://github.com/AsmolovskiyAndrey/KI_Lernen/actions/runs/49004852307 — `success`.
+
+### Адреса
+
+https://asmolovskiyandrey.github.io/KI_Lernen/
+
+### Browser check
+
+- Локально: `yarn preview --base=/KI_Lernen/`, відкрив `http://localhost:4173/KI_Lernen/` — 20 карток, лічильник «Показано 20 з 1351».
+- Локально: клік по Bulbasaur — модальне вікно з назвою, категорією, описом і характеристиками.
+- Локально: `/KI_Lernen/favicon.svg` — статус 200, `image/svg+xml`; після перезавантаження помилок у консолі немає.
+- Онлайн: відкрив і перезавантажив https://asmolovskiyandrey.github.io/KI_Lernen/ — каталог з картками, помилок у консолі немає.
+- Онлайн: ввів `pikachu` у пошук — перша картка #025 Pikachu, далі форми Pikachu.
+- Онлайн: клік по Pikachu — вікно з еволюцією Pichu → Pikachu → Raichu, у тексті немає `undefined` і `null`; Esc закриває вікно.
+- Не перевіряв онлайн: фільтр за типом, перемикач теми, закриття кнопкою і кліком поза вікном.
