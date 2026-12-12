@@ -4,17 +4,25 @@ import { ErrorMessage } from './components/ErrorMessage'
 import { PokemonGrid } from './components/PokemonGrid'
 import { SearchBar } from './components/SearchBar'
 import { Spinner } from './components/Spinner'
+import { TypeSelect } from './components/TypeSelect'
 import { usePokemonIndex } from './hooks/usePokemonIndex'
-import { filterByName } from './utils/search'
+import { usePokemonTypes } from './hooks/usePokemonTypes'
+import { useTypeMembers } from './hooks/useTypeMembers'
+import { filterByName, filterByType } from './utils/search'
 
 export default function App() {
   const { state, retry } = usePokemonIndex()
+  const { state: types, retry: retryTypes } = usePokemonTypes()
   const [query, setQuery] = useState('')
+  const [type, setType] = useState('')
+  const { state: typeMembers, retry: retryTypeMembers } = useTypeMembers(type)
 
   const matches = useMemo(() => {
-    if (state.status !== 'success') return []
-    return filterByName(state.data, query)
-  }, [state, query])
+    if (state.status !== 'success' || typeMembers.status !== 'success') return []
+    return filterByType(filterByName(state.data, query), typeMembers.names)
+  }, [state, typeMembers, query])
+
+  const ready = state.status === 'success' && typeMembers.status === 'success'
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
@@ -24,8 +32,13 @@ export default function App() {
           <p className="text-slate-500">Каталог покемонів з PokeAPI</p>
         </header>
 
-        <div className="mb-6">
-          <SearchBar onSearch={setQuery} />
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row">
+          <div className="sm:flex-1">
+            <SearchBar onSearch={setQuery} />
+          </div>
+          <div className="sm:w-56">
+            <TypeSelect types={types} value={type} onChange={setType} onRetry={retryTypes} />
+          </div>
         </div>
 
         <main>
@@ -35,11 +48,21 @@ export default function App() {
             <ErrorMessage message="Не вдалося завантажити список покемонів" details={state.error} onRetry={retry} />
           )}
 
-          {state.status === 'success' && matches.length === 0 && (
-            <EmptyState query={query} />
+          {state.status === 'success' && typeMembers.status === 'loading' && (
+            <Spinner label={`Завантажуємо покемонів типу «${type}»…`} />
           )}
 
-          {state.status === 'success' && matches.length > 0 && <PokemonGrid key={query} entries={matches} />}
+          {state.status === 'success' && typeMembers.status === 'error' && (
+            <ErrorMessage
+              message={`Не вдалося завантажити покемонів типу «${type}»`}
+              details={typeMembers.error}
+              onRetry={retryTypeMembers}
+            />
+          )}
+
+          {ready && matches.length === 0 && <EmptyState query={query} type={type} />}
+
+          {ready && matches.length > 0 && <PokemonGrid key={`${query}|${type}`} entries={matches} />}
         </main>
       </div>
     </div>

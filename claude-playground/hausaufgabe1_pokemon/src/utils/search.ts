@@ -29,3 +29,12 @@ export function filterByName<T extends { name: string }>(entries: T[], query: st
   if (needle === '') return []
   return entries.filter((entry) => normalizeName(entry.name).includes(needle))
 }
+
+/**
+ * Returns the entries whose name is in `names`, keeping their order.
+ * `null` means "all types" and returns all entries.
+ */
+export function filterByType<T extends { name: string }>(entries: T[], names: ReadonlySet<string> | null): T[] {
+  if (names === null) return entries
+  return entries.filter((entry) => names.has(entry.name))
+}

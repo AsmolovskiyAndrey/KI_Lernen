@@ -73,3 +73,27 @@ export async function fetchPokemon(name: string, signal?: AbortSignal): Promise<
   pokemonCache.set(name, pokemon)
   return pokemon
 }
+
+// Types that PokeAPI lists but that have no Pokémon (checked 2026-12-12): choosing one would always be empty.
+const TYPES_WITHOUT_POKEMON = new Set(['stellar', 'unknown', 'shadow'])
+
+export async function fetchPokemonTypes(signal?: AbortSignal): Promise<string[]> {
+  // Without a limit the endpoint returns only the first 20 of 21 types.
+  const data = await getJson<{ results: { name: string }[] }>(`${API_BASE}/type?limit=100`, signal)
+  return data.results.map((type) => type.name).filter((name) => !TYPES_WITHOUT_POKEMON.has(name))
+}
+
+const typeMembersCache = new Map<string, string[]>()
+
+export async function fetchPokemonNamesByType(type: string, signal?: AbortSignal): Promise<string[]> {
+  const cached = typeMembersCache.get(type)
+  if (cached) return cached
+
+  const data = await getJson<{ pokemon: { pokemon: { name: string } }[] }>(
+    `${API_BASE}/type/${encodeURIComponent(type)}`,
+    signal,
+  )
+  const names = data.pokemon.map((entry) => entry.pokemon.name)
+  typeMembersCache.set(type, names)
+  return names
+}
