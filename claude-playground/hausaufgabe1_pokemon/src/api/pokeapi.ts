@@ -11,6 +11,11 @@ export interface PokemonStat {
   value: number
 }
 
+export interface PokemonAbility {
+  name: string
+  hidden: boolean
+}
+
 export interface Pokemon {
   id: number
   name: string
@@ -19,6 +24,9 @@ export interface Pokemon {
   heightM: number
   weightKg: number
   stats: PokemonStat[]
+  abilities: PokemonAbility[]
+  baseExperience: number | null
+  speciesName: string
 }
 
 interface RawPokemon {
@@ -32,6 +40,9 @@ interface RawPokemon {
   }
   types: { slot: number; type: { name: string } }[]
   stats: { base_stat: number; stat: { name: string } }[]
+  abilities: { is_hidden: boolean; slot: number; ability: { name: string } }[]
+  base_experience: number | null
+  species: { name: string }
 }
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -69,6 +80,11 @@ export async function fetchPokemon(name: string, signal?: AbortSignal): Promise<
     heightM: raw.height / 10, // decimetres -> metres
     weightKg: raw.weight / 10, // hectograms -> kilograms
     stats: raw.stats.map((s) => ({ name: s.stat.name, value: s.base_stat })),
+    abilities: [...raw.abilities]
+      .sort((a, b) => a.slot - b.slot)
+      .map((a) => ({ name: a.ability.name, hidden: a.is_hidden })),
+    baseExperience: raw.base_experience ?? null,
+    speciesName: raw.species.name,
   }
   pokemonCache.set(name, pokemon)
   return pokemon
@@ -96,4 +112,112 @@ export async function fetchPokemonNamesByType(type: string, signal?: AbortSignal
   const names = data.pokemon.map((entry) => entry.pokemon.name)
   typeMembersCache.set(type, names)
   return names
+}
+
+export interface PokemonSpecies {
+  genus?: string
+  description?: string
+  generation?: string
+  habitat?: string
+  eggGroups: string[]
+  captureRate?: number
+  isLegendary: boolean
+  isMythical: boolean
+  evolutionChainUrl?: string
+}
+
+interface NamedResource {
+  name: string
+  url: string
+}
+
+export interface RawSpecies {
+  genera?: { genus: string; language: { name: string } }[]
+  flavor_text_entries?: { flavor_text: string; language: { name: string } }[]
+  generation?: NamedResource | null
+  habitat?: NamedResource | null
+  egg_groups?: NamedResource[]
+  capture_rate?: number | null
+  is_legendary?: boolean
+  is_mythical?: boolean
+  evolution_chain?: { url: string } | null
+}
+
+/** Joins the line and page breaks that Pokédex texts contain into single spaces. */
+function cleanText(text: string | undefined): string | undefined {
+  const cleaned = text?.replace(/\s+/g, ' ').trim()
+  return cleaned ? cleaned : undefined
+}
+
+export function toSpecies(raw: RawSpecies): PokemonSpecies {
+  const genus = raw.genera?.find((g) => g.language.name === 'en')?.genus
+  const englishTexts = (raw.flavor_text_entries ?? []).filter((e) => e.language.name === 'en')
+  return {
+    genus: cleanText(genus),
+    // The API lists texts from old to new games: take the newest one.
+    description: cleanText(englishTexts.at(-1)?.flavor_text),
+    generation: raw.generation?.name || undefined,
+    habitat: raw.habitat?.name || undefined,
+    eggGroups: (raw.egg_groups ?? []).map((g) => g.name).filter(Boolean),
+    captureRate: typeof raw.capture_rate === 'number' ? raw.capture_rate : undefined,
+    isLegendary: raw.is_legendary === true,
+    isMythical: raw.is_mythical === true,
+    evolutionChainUrl: raw.evolution_chain?.url || undefined,
+  }
+}
+
+const speciesCache = new Map<string, PokemonSpecies>()
+
+export async function fetchSpecies(name: string, signal?: AbortSignal): Promise<PokemonSpecies> {
+  const cached = speciesCache.get(name)
+  if (cached) return cached
+
+  const raw = await getJson<RawSpecies>(`${API_BASE}/pokemon-species/${encodeURIComponent(name)}`, signal)
+  const species = toSpecies(raw)
+  speciesCache.set(name, species)
+  return species
+}
+
+export interface EvolutionStage {
+  name: string
+  id: number
+}
+
+export interface RawChainLink {
+  species: NamedResource
+  evolves_to: RawChainLink[]
+}
+
+export interface RawEvolutionChain {
+  chain: RawChainLink
+}
+
+function idFromUrl(url: string): number {
+  return Number(url.match(/\/(\d+)\/?$/)?.[1])
+}
+
+/** Turns the evolution tree into levels: the base form, then everything it evolves into, and so on. */
+export function toEvolutionStages(raw: RawEvolutionChain): EvolutionStage[][] {
+  const levels: EvolutionStage[][] = []
+  let current = [raw.chain]
+  while (current.length > 0) {
+    levels.push(current.map((link) => ({ name: link.species.name, id: idFromUrl(link.species.url) })))
+    current = current.flatMap((link) => link.evolves_to)
+  }
+  return levels
+}
+
+const evolutionCache = new Map<string, EvolutionStage[][]>()
+
+export async function fetchEvolutionChain(url: string, signal?: AbortSignal): Promise<EvolutionStage[][]> {
+  const cached = evolutionCache.get(url)
+  if (cached) return cached
+
+  const stages = toEvolutionStages(await getJson<RawEvolutionChain>(url, signal))
+  evolutionCache.set(url, stages)
+  return stages
+}
+
+export function artworkUrl(id: number): string {
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`
 }

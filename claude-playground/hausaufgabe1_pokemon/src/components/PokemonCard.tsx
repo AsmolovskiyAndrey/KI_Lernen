@@ -1,44 +1,9 @@
+import { useCallback, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { usePokemon } from '../hooks/usePokemon'
+import { formatName, formatNumber } from '../utils/format'
 import { ErrorMessage } from './ErrorMessage'
-
-const TYPE_COLORS: Record<string, string> = {
-  normal: 'bg-stone-400',
-  fire: 'bg-orange-500',
-  water: 'bg-blue-500',
-  electric: 'bg-yellow-400 text-slate-900',
-  grass: 'bg-green-500',
-  ice: 'bg-cyan-300 text-slate-900',
-  fighting: 'bg-red-700',
-  poison: 'bg-purple-500',
-  ground: 'bg-amber-600',
-  flying: 'bg-indigo-300 text-slate-900',
-  psychic: 'bg-pink-500',
-  bug: 'bg-lime-500',
-  rock: 'bg-yellow-700',
-  ghost: 'bg-violet-700',
-  dragon: 'bg-indigo-600',
-  dark: 'bg-neutral-700',
-  steel: 'bg-slate-400',
-  fairy: 'bg-pink-300 text-slate-900',
-}
-
-const STAT_LABELS: Record<string, string> = {
-  hp: 'HP',
-  attack: 'Attack',
-  defense: 'Defense',
-  'special-attack': 'Sp. Atk',
-  'special-defense': 'Sp. Def',
-  speed: 'Speed',
-}
-
-const MAX_STAT = 255
-
-function formatName(name: string) {
-  return name
-    .split('-')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
+import { PokemonModal } from './PokemonModal'
+import { SizeFacts, StatList, TypeBadges } from './PokemonParts'
 
 function CardSkeleton() {
   return (
@@ -57,6 +22,12 @@ function CardSkeleton() {
 
 export function PokemonCard({ name }: { name: string }) {
   const { state, retry } = usePokemon(name)
+  const [open, setOpen] = useState(false)
+  // True while the focus came from the mouse (hover or click): then Space keeps scrolling the page,
+  // and only Enter opens the modal. Space opens it only after keyboard (Tab) focus.
+  const focusedByMouse = useRef(false)
+  // The modal gives the focus back to the card when it closes.
+  const close = useCallback(() => setOpen(false), [])
 
   if (state.status === 'loading') return <CardSkeleton />
 
@@ -70,57 +41,55 @@ export function PokemonCard({ name }: { name: string }) {
   }
 
   const pokemon = state.data
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Enter' || (event.key === ' ' && !focusedByMouse.current)) {
+      event.preventDefault()
+      setOpen(true)
+    }
+  }
+
+  function handleMouseMove(event: MouseEvent<HTMLElement>) {
+    // The browser also sends mousemove with zero movement when the layout shifts under a resting cursor
+    // (for example while search results change): only a real move may take the focus from the search field.
+    if (event.movementX === 0 && event.movementY === 0) return
+    focusedByMouse.current = true
+    if (document.activeElement !== event.currentTarget) event.currentTarget.focus({ preventScroll: true })
+  }
+
   return (
-    <article className="rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md dark:bg-slate-800">
-      <div className="flex h-36 items-center justify-center">
-        {pokemon.image ? (
-          <img src={pokemon.image} alt={pokemon.name} loading="lazy" className="h-36 w-36 object-contain" />
-        ) : (
-          <span className="text-sm text-slate-400 dark:text-slate-500">Немає зображення</span>
-        )}
-      </div>
-
-      <h2 className="mt-2 text-center text-lg font-semibold">
-        <span className="mr-1 text-slate-400 dark:text-slate-500">#{String(pokemon.id).padStart(3, '0')}</span>
-        {formatName(pokemon.name)}
-      </h2>
-
-      <ul className="mt-2 flex justify-center gap-1.5">
-        {pokemon.types.map((type) => (
-          <li
-            key={type}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize text-white ${TYPE_COLORS[type] ?? 'bg-slate-500'}`}
-          >
-            {type}
-          </li>
-        ))}
-      </ul>
-
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-center text-sm">
-        <div className="rounded-lg bg-slate-50 py-1 dark:bg-slate-700/50">
-          <dt className="text-xs text-slate-500 dark:text-slate-400">Зріст</dt>
-          <dd className="font-medium">{pokemon.heightM} м</dd>
+    <>
+      <article
+        role="button"
+        tabIndex={0}
+        aria-haspopup="dialog"
+        aria-label={`${formatName(pokemon.name)}: докладніше`}
+        onClick={() => setOpen(true)}
+        onKeyDown={handleKeyDown}
+        onMouseMove={handleMouseMove}
+        onMouseDown={() => (focusedByMouse.current = true)}
+        onBlur={() => (focusedByMouse.current = false)}
+        className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md focus:outline-2 focus:outline-offset-2 focus:outline-red-500 dark:bg-slate-800"
+      >
+        <div className="flex h-36 items-center justify-center">
+          {pokemon.image ? (
+            <img src={pokemon.image} alt={pokemon.name} loading="lazy" className="h-36 w-36 object-contain" />
+          ) : (
+            <span className="text-sm text-slate-400 dark:text-slate-500">Немає зображення</span>
+          )}
         </div>
-        <div className="rounded-lg bg-slate-50 py-1 dark:bg-slate-700/50">
-          <dt className="text-xs text-slate-500 dark:text-slate-400">Вага</dt>
-          <dd className="font-medium">{pokemon.weightKg} кг</dd>
-        </div>
-      </dl>
 
-      <ul className="mt-3 space-y-1">
-        {pokemon.stats.map((stat) => (
-          <li key={stat.name} className="grid grid-cols-[4.5rem_2rem_1fr] items-center gap-2 text-xs">
-            <span className="text-slate-500 dark:text-slate-400">{STAT_LABELS[stat.name] ?? stat.name}</span>
-            <span className="text-right font-medium">{stat.value}</span>
-            <span className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
-              <span
-                className="block h-full rounded-full bg-red-400"
-                style={{ width: `${Math.min(100, (stat.value / MAX_STAT) * 100)}%` }}
-              />
-            </span>
-          </li>
-        ))}
-      </ul>
-    </article>
+        <h2 className="mt-2 text-center text-lg font-semibold">
+          <span className="mr-1 text-slate-400 dark:text-slate-500">{formatNumber(pokemon.id)}</span>
+          {formatName(pokemon.name)}
+        </h2>
+
+        <TypeBadges types={pokemon.types} />
+        <SizeFacts heightM={pokemon.heightM} weightKg={pokemon.weightKg} />
+        <StatList stats={pokemon.stats} />
+      </article>
+
+      {open && <PokemonModal pokemon={pokemon} onClose={close} />}
+    </>
   )
 }
