@@ -42,13 +42,13 @@ function formatName(name: string) {
 
 function CardSkeleton() {
   return (
-    <div className="animate-pulse rounded-2xl bg-white p-4 shadow-sm" aria-busy="true">
-      <div className="mx-auto h-32 w-32 rounded-full bg-slate-200" />
-      <div className="mx-auto mt-4 h-5 w-32 rounded bg-slate-200" />
-      <div className="mx-auto mt-3 h-4 w-24 rounded bg-slate-200" />
+    <div className="animate-pulse rounded-2xl bg-white p-4 dark:bg-slate-800 shadow-sm" aria-busy="true">
+      <div className="mx-auto h-32 w-32 rounded-full bg-slate-200 dark:bg-slate-700" />
+      <div className="mx-auto mt-4 h-5 w-32 rounded bg-slate-200 dark:bg-slate-700" />
+      <div className="mx-auto mt-3 h-4 w-24 rounded bg-slate-200 dark:bg-slate-700" />
       <div className="mt-4 space-y-2">
         {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="h-2.5 rounded bg-slate-200" />
+          <div key={i} className="h-2.5 rounded bg-slate-200 dark:bg-slate-700" />
         ))}
       </div>
     </div>
@@ -62,7 +62,7 @@ export function PokemonCard({ name }: { name: string }) {
 
   if (state.status === 'error') {
     return (
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
+      <div className="rounded-2xl bg-white p-4 shadow-sm dark:bg-slate-800">
         <p className="mb-2 text-center font-semibold">{formatName(name)}</p>
         <ErrorMessage compact message="Не вдалося завантажити покемона" details={state.error} onRetry={retry} />
       </div>
@@ -71,17 +71,17 @@ export function PokemonCard({ name }: { name: string }) {
 
   const pokemon = state.data
   return (
-    <article className="rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md">
+    <article className="rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md dark:bg-slate-800">
       <div className="flex h-36 items-center justify-center">
         {pokemon.image ? (
           <img src={pokemon.image} alt={pokemon.name} loading="lazy" className="h-36 w-36 object-contain" />
         ) : (
-          <span className="text-sm text-slate-400">Немає зображення</span>
+          <span className="text-sm text-slate-400 dark:text-slate-500">Немає зображення</span>
         )}
       </div>
 
       <h2 className="mt-2 text-center text-lg font-semibold">
-        <span className="mr-1 text-slate-400">#{String(pokemon.id).padStart(3, '0')}</span>
+        <span className="mr-1 text-slate-400 dark:text-slate-500">#{String(pokemon.id).padStart(3, '0')}</span>
         {formatName(pokemon.name)}
       </h2>
 
@@ -97,12 +97,12 @@ export function PokemonCard({ name }: { name: string }) {
       </ul>
 
       <dl className="mt-3 grid grid-cols-2 gap-2 text-center text-sm">
-        <div className="rounded-lg bg-slate-50 py-1">
-          <dt className="text-xs text-slate-500">Зріст</dt>
+        <div className="rounded-lg bg-slate-50 py-1 dark:bg-slate-700/50">
+          <dt className="text-xs text-slate-500 dark:text-slate-400">Зріст</dt>
           <dd className="font-medium">{pokemon.heightM} м</dd>
         </div>
-        <div className="rounded-lg bg-slate-50 py-1">
-          <dt className="text-xs text-slate-500">Вага</dt>
+        <div className="rounded-lg bg-slate-50 py-1 dark:bg-slate-700/50">
+          <dt className="text-xs text-slate-500 dark:text-slate-400">Вага</dt>
           <dd className="font-medium">{pokemon.weightKg} кг</dd>
         </div>
       </dl>
@@ -110,9 +110,9 @@ export function PokemonCard({ name }: { name: string }) {
       <ul className="mt-3 space-y-1">
         {pokemon.stats.map((stat) => (
           <li key={stat.name} className="grid grid-cols-[4.5rem_2rem_1fr] items-center gap-2 text-xs">
-            <span className="text-slate-500">{STAT_LABELS[stat.name] ?? stat.name}</span>
+            <span className="text-slate-500 dark:text-slate-400">{STAT_LABELS[stat.name] ?? stat.name}</span>
             <span className="text-right font-medium">{stat.value}</span>
-            <span className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+            <span className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
               <span
                 className="block h-full rounded-full bg-red-400"
                 style={{ width: `${Math.min(100, (stat.value / MAX_STAT) * 100)}%` }}

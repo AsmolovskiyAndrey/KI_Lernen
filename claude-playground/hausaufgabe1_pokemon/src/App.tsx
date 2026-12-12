@@ -4,6 +4,7 @@ import { ErrorMessage } from './components/ErrorMessage'
 import { PokemonGrid } from './components/PokemonGrid'
 import { SearchBar } from './components/SearchBar'
 import { Spinner } from './components/Spinner'
+import { ThemeToggle } from './components/ThemeToggle'
 import { TypeSelect } from './components/TypeSelect'
 import { usePokemonIndex } from './hooks/usePokemonIndex'
 import { usePokemonTypes } from './hooks/usePokemonTypes'
@@ -25,11 +26,14 @@ export default function App() {
   const ready = state.status === 'success' && typeMembers.status === 'success'
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="min-h-screen bg-slate-100 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
       <div className="mx-auto max-w-6xl px-4 py-8">
-        <header className="mb-6">
-          <h1 className="text-3xl font-bold">Покедекс</h1>
-          <p className="text-slate-500">Каталог покемонів з PokeAPI</p>
+        <header className="mb-6 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold">Покедекс</h1>
+            <p className="text-slate-500 dark:text-slate-400">Каталог покемонів з PokeAPI</p>
+          </div>
+          <ThemeToggle />
         </header>
 
         <div className="mb-6 flex flex-col gap-3 sm:flex-row">

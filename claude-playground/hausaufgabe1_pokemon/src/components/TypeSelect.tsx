@@ -17,7 +17,7 @@ export function TypeSelect({ types, value, onChange, onRetry }: TypeSelectProps)
           aria-hidden="true"
           viewBox="0 0 20 20"
           fill="currentColor"
-          className="pointer-events-none absolute top-1/2 right-3.5 h-5 w-5 -translate-y-1/2 text-slate-500"
+          className="pointer-events-none absolute top-1/2 right-3.5 h-5 w-5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
         >
           <path
             fillRule="evenodd"
@@ -29,7 +29,7 @@ export function TypeSelect({ types, value, onChange, onRetry }: TypeSelectProps)
           value={types.status === 'success' ? value : ''}
           onChange={(event) => onChange(event.target.value)}
           disabled={types.status !== 'success'}
-          className="w-full appearance-none rounded-xl border border-slate-300 bg-white py-3 pr-11 pl-4 text-base shadow-sm outline-none focus:border-red-400 focus:ring-2 focus:ring-red-200 disabled:text-slate-400"
+          className="w-full appearance-none rounded-xl border border-slate-300 bg-white py-3 pr-11 pl-4 text-base shadow-sm outline-none focus:border-red-400 focus:ring-2 focus:ring-red-200 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-red-900 dark:disabled:text-slate-500"
         >
           {types.status === 'loading' && <option value="">Завантаження типів…</option>}
           {types.status === 'error' && <option value="">Типи недоступні</option>}

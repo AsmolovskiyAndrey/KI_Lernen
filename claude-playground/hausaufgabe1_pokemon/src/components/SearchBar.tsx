@@ -21,7 +21,7 @@ export function SearchBar({ onSearch, delayMs = 300 }: SearchBarProps) {
         value={value}
         onChange={(event) => setValue(event.target.value)}
         placeholder="Пошук за ім'ям, наприклад pikachu"
-        className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base shadow-sm outline-none focus:border-red-400 focus:ring-2 focus:ring-red-200"
+        className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base shadow-sm outline-none placeholder:text-slate-400 focus:border-red-400 focus:ring-2 focus:ring-red-200 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-red-900"
       />
     </label>
   )

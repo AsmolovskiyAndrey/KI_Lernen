@@ -10,7 +10,7 @@ export function PokemonGrid({ entries }: { entries: PokemonIndexEntry[] }) {
 
   return (
     <>
-      <p className="mb-3 text-sm text-slate-500">
+      <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
         Показано {visible.length} з {entries.length}
       </p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

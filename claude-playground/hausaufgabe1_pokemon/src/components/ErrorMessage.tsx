@@ -9,12 +9,12 @@ export function ErrorMessage({ message, details, onRetry, compact = false }: Err
   return (
     <div
       role="alert"
-      className={`flex flex-col items-center gap-2 rounded-xl border border-red-200 bg-red-50 text-center text-red-700 ${
+      className={`flex flex-col items-center gap-2 rounded-xl border border-red-200 bg-red-50 text-center text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300 ${
         compact ? 'p-3 text-sm' : 'p-8'
       }`}
     >
       <p className="font-medium">{message}</p>
-      {details && <p className="text-xs text-red-500">{details}</p>}
+      {details && <p className="text-xs text-red-500 dark:text-red-400">{details}</p>}
       <button
         type="button"
         onClick={onRetry}
