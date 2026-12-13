@@ -10,7 +10,7 @@ A client developer learns every endpoint of the API from one description and tri
 
 ### Access
 
-- The documentation page opens at `/docs` without a session, in every environment (`development`, `test`, `production`).
+- The documentation page opens at `/docs` without a session, in every environment (`development`, `test`, `production`). `/docs` redirects (301) to `/docs/`, which serves the page.
 - The OpenAPI description downloads as YAML from `/openapi.yaml` without a session, in every environment, so a client can generate code from it. There is no JSON version.
 - The page works without internet access: this server serves all its assets, and the page loads nothing from other hosts.
 
@@ -21,7 +21,7 @@ A client developer learns every endpoint of the API from one description and tri
 - Each endpoint lists every status code it can return, and the body of each one.
 - Each error body has its shape: `{ message, errors: { field: [messages] } }` for 400, `{ message }` for any other code.
 - Each 400 has one or two examples, such as a rating on an item that is not completed, or an unknown body field.
-- 500 is described once, as a response common to all endpoints.
+- 500 is described once, as a response common to all endpoints. So is the 400 for a malformed JSON body, which any endpoint can return.
 - Every request and response has an example with realistic data.
 - The login example uses the demo user from `README.md`: `demo@example.com` / `password123`.
 - All text in the description is in English.
@@ -31,6 +31,7 @@ A client developer learns every endpoint of the API from one description and tri
 - Every endpoint can send a real request from the page.
 - Requests go to the server that served the page. The page offers no other server.
 - `POST /auth/login` sent from the page sets the `session` cookie in the browser. After it, `/media` requests from the page run as that user.
+- The page shows an Authorize button for the `session` cookie. The introduction says it is not needed: the browser sends the cookie by itself.
 - The introduction at the top of the page has one sentence, the same in every environment: "Requests sent from this page change real data of the logged-in user." Requests run without a confirmation step.
 
 ### Project docs
