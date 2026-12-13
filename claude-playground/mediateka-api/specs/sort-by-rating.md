@@ -11,8 +11,8 @@ A user sees their best-rated (or worst-rated) items first in `GET /media`, while
 ### Requesting the sort
 
 - Without a sort in the request, the list order stays as it is now: newest first (`createdAt`, then `id`, both descending).
-- The client asks for the rating sort explicitly. Rating is the only sort a client can request.
-- The client can add a direction: descending (5 → 1) or ascending (1 → 5). With the rating sort and no direction, the direction is descending.
+- The client asks for the rating sort explicitly with `sort=rating`. Rating is the only sort a client can request.
+- The client can add a direction: `order=desc` (5 → 1) or `order=asc` (1 → 5). With `sort=rating` and no `order`, the direction is descending.
 
 ### Order
 
@@ -31,13 +31,14 @@ A user sees their best-rated (or worst-rated) items first in `GET /media`, while
 
 Each case answers 400 in the usual shape, `{ message, errors: { field: [messages] } }`, with the error on the named field:
 
-- A sort value other than rating, including the default order (newest first) or its reverse requested explicitly: error on the sort field.
-- A direction value other than descending or ascending: error on the direction field.
-- A direction without the rating sort: error on the direction field.
+- A `sort` value other than `rating`, including the default order (newest first) or its reverse requested explicitly: error on `sort`.
+- An `order` value other than `desc` or `asc`: error on `order`.
+- `order` without `sort=rating`: error on `order`.
+- An empty value (`sort=`), a repeated parameter (`sort=rating&sort=rating`) or a value in another letter case (`Rating`, `DESC`) is an invalid value: error on that field, the same as for `status`.
 
 ### Project docs
 
-- `docs/openapi.yaml` describes the sort, its direction, the default direction, the place of items without a rating, and each 400 above, with an example.
+- `docs/openapi.yaml` describes the sort, its direction, the default direction, the place of items without a rating, and each 400 above: an example for each of the first three, and a note that an empty value, a repeated parameter or a value in another letter case gives 400.
 - The Features section of `PRD.md` lists the rating sort for the media list.
 
 ## Edge cases
@@ -57,6 +58,4 @@ Each case answers 400 in the usual shape, `{ message, errors: { field: [messages
 
 ## Open questions
 
-- **Parameter names and values**: what are the query parameter names for the sort and the direction, and the values for rating, descending and ascending? These become part of the public API.
-- **Empty or repeated values**: is an empty value (such as a sort parameter with nothing after `=`) or a parameter sent twice an invalid value with a 400, or treated as absent?
-- **Letter case**: is a value in another letter case (such as `Rating`) invalid, or the same value?
+None. The owner answered all of them on 2026-12-13.

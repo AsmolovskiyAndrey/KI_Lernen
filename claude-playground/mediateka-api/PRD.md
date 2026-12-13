@@ -12,7 +12,7 @@ Each user is one person who keeps their own list. Users never see each other's i
 
 - **Account**: register with email and password, log in, log out, see the current user. Registration logs the user in.
 - **Session**: an httpOnly cookie `session`, valid for 7 days from login.
-- **Media list**: list own items, newest first, 20 per page by default (at most 100), with an optional filter by status.
+- **Media list**: list own items, newest first, 20 per page by default (at most 100), with an optional filter by status and an optional sort by rating (highest or lowest first; items without a rating last).
 - **Media item**: create, read, update (partial) and delete own items.
 - **API documentation**: an OpenAPI description at `/openapi.yaml` and a Swagger UI page at `/docs` that sends real requests. Both open without a session.
 

@@ -167,7 +167,13 @@ paths:
       tags: [media]
       summary: List own media items
       description: |
-        Newest first. Unknown query parameters are ignored.
+        Newest first by default. With `sort=rating`, items are ordered by
+        rating in the `order` direction. Items without a rating come last in
+        both directions, and items with the same rating are newest first. The
+        sort changes only the order: `totalItems` stays the same.
+
+        Unknown query parameters are ignored. An empty value, a repeated
+        parameter or a value in another letter case gives 400.
       security:
         - sessionCookie: []
       parameters:
@@ -176,6 +182,20 @@ paths:
           description: Only items with this status.
           schema:
             $ref: "#/components/schemas/MediaStatus"
+        - name: sort
+          in: query
+          description: Sort by rating. Without it, the list is newest first.
+          schema:
+            type: string
+            enum: [rating]
+        - name: order
+          in: query
+          description: |
+            Direction of the rating sort: `desc` (5 to 1) or `asc` (1 to 5).
+            Defaults to `desc`. Allowed only with `sort=rating`.
+          schema:
+            type: string
+            enum: [asc, desc]
         - name: page
           in: query
           schema:
@@ -224,11 +244,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ValidationError"
-              example:
-                message: "perPage: Too big: expected number to be <=100"
-                errors:
-                  perPage:
-                    - "Too big: expected number to be <=100"
+              examples:
+                perPage:
+                  summary: perPage over 100
+                  value:
+                    message: "perPage: Too big: expected number to be <=100"
+                    errors:
+                      perPage:
+                        - "Too big: expected number to be <=100"
+                sort:
+                  summary: A sort other than rating
+                  value:
+                    message: 'sort: Invalid input: expected "rating"'
+                    errors:
+                      sort:
+                        - 'Invalid input: expected "rating"'
+                order:
+                  summary: An order other than asc or desc
+                  value:
+                    message: 'order: Invalid option: expected one of "asc"|"desc"'
+                    errors:
+                      order:
+                        - 'Invalid option: expected one of "asc"|"desc"'
+                orderWithoutSort:
+                  summary: order without sort=rating
+                  value:
+                    message: "order: order requires sort=rating"
+                    errors:
+                      order:
+                        - order requires sort=rating
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:

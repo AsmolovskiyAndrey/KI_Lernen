@@ -28,11 +28,21 @@ export const updateMediaSchema = z
     when: (payload) => payload.issues.length === 0,
   });
 
-export const listMediaQuerySchema = z.object({
-  status: mediaStatusSchema.optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  perPage: z.coerce.number().int().min(1).max(100).default(20),
-});
+const sortSchema = z.enum(["rating"]);
+const orderSchema = z.enum(["asc", "desc"]);
+
+export const listMediaQuerySchema = z
+  .object({
+    status: mediaStatusSchema.optional(),
+    sort: sortSchema.optional(),
+    order: orderSchema.optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    perPage: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .refine((query) => query.order === undefined || query.sort !== undefined, {
+    error: "order requires sort=rating",
+    path: ["order"],
+  });
 
 export const mediaIdParamsSchema = z.object({
   id: z.coerce.number().int().min(1).max(2147483647),
