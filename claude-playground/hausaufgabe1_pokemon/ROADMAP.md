@@ -1,0 +1,4 @@
+- todo: Limit the discount to 50% (the code allows up to 90%, the client allows up to 50%).
+- todo: Sort products by price.
+- todo: Filter products by brand.
+- todo: Customer reviews for a product.
