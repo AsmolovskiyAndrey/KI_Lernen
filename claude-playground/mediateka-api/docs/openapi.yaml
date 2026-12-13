@@ -172,6 +172,10 @@ paths:
         both directions, and items with the same rating are newest first. The
         sort changes only the order: `totalItems` stays the same.
 
+        With `type`, only items of that type are listed. It combines with
+        `status` (an item must match both), the sort and pagination, and
+        `totalItems` counts only the matching items.
+
         Unknown query parameters are ignored. An empty value, a repeated
         parameter or a value in another letter case gives 400.
       security:
@@ -182,6 +186,11 @@ paths:
           description: Only items with this status.
           schema:
             $ref: "#/components/schemas/MediaStatus"
+        - name: type
+          in: query
+          description: Only items of this type. One type per request.
+          schema:
+            $ref: "#/components/schemas/MediaType"
         - name: sort
           in: query
           description: Sort by rating. Without it, the list is newest first.
@@ -252,6 +261,13 @@ paths:
                     errors:
                       perPage:
                         - "Too big: expected number to be <=100"
+                type:
+                  summary: A type other than book, movie, series or game
+                  value:
+                    message: 'type: Invalid option: expected one of "book"|"movie"|"series"|"game"'
+                    errors:
+                      type:
+                        - 'Invalid option: expected one of "book"|"movie"|"series"|"game"'
                 sort:
                   summary: A sort other than rating
                   value:
