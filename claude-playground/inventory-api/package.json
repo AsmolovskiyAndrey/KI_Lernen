@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "worker:create": "node --env-file-if-exists=.env src/cli/worker-create.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
