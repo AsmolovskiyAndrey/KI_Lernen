@@ -6,7 +6,7 @@ This ticket adds the `sessions` table, the sessions module (create), `createApp(
 
 **Blocked by:** 01 (Create a worker from the CLI)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] One migration adds the `sessions` table: `id`, `token_hash` (unique), `worker_id` (references `workers.id`, `ON DELETE CASCADE`), `created_at`, `expires_at`.
 - [ ] Login with correct credentials returns `200 {id, email, name}`.
