@@ -174,6 +174,8 @@ Every products endpoint needs a session; without one the answer is
 | `POST /products`              | `201` the new product                               |
 | `GET /products`               | `200` all products, sorted by SKU (any letter case) |
 | `GET /products/:id`           | `200` the product                                   |
+| `PATCH /products/:id`         | `200` the changed product                           |
+| `DELETE /products/:id`        | `204` no body                                       |
 | `POST /products/:id/receipts` | `201` the new receipt (a stock movement)            |
 
 A product is `{ "id", "name", "sku", "unit", "stockLevel" }`. A new product
@@ -207,6 +209,40 @@ Errors:
 | `409`  | `{"error":"A product with this SKU already exists"}` | Another product has this SKU in any letter case                                                          |
 
 The id in `/products/:id` is a positive integer without leading zeros.
+
+### Changing and deleting products
+
+`PATCH /products/:id` takes any non-empty subset of `{ name, sku, unit }` and
+returns the changed product with its stock level. The rules of
+`POST /products` apply to each field sent.
+
+```sh
+curl -i -b cookies.txt -X PATCH -H "Content-Type: application/json" \
+  -d '{"name":"Basmati rice 5 kg bag","sku":"RICE-05"}' \
+  http://localhost:3000/products/1
+# HTTP/1.1 200 OK
+# {"id":1,"name":"Basmati rice 5 kg bag","sku":"RICE-05","unit":"kg","stockLevel":2.5}
+```
+
+`DELETE /products/:id` deletes a product that was created by mistake.
+
+```sh
+curl -i -b cookies.txt -X DELETE http://localhost:3000/products/2
+# HTTP/1.1 204 No Content
+```
+
+A product with stock movements keeps its history (ADR 0005): its unit cannot
+change, and it cannot be deleted. Sending the unit it already has is allowed.
+
+Errors:
+
+| Status | Body                                                                   | When                                                         |
+| ------ | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `400`  | `{"error":"..."}`                                                      | Invalid or empty body, unknown field, or invalid id          |
+| `404`  | `{"error":"Product not found"}`                                        | No product with this id                                      |
+| `409`  | `{"error":"A product with this SKU already exists"}`                   | Another product has this SKU in any letter case              |
+| `409`  | `{"error":"The unit of a product with stock movements cannot change"}` | `PATCH` with another unit for a product with stock movements |
+| `409`  | `{"error":"A product with stock movements cannot be deleted"}`         | `DELETE` of a product with stock movements                   |
 
 ## Receipts
 

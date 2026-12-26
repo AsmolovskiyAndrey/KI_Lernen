@@ -52,6 +52,17 @@ describe("products", () => {
       .send(body as object);
   }
 
+  function patchProduct(productId: number | string, body: unknown) {
+    return app()
+      .patch(`/products/${productId}`)
+      .set("Cookie", cookie)
+      .send(body as object);
+  }
+
+  function deleteProduct(productId: number | string) {
+    return app().delete(`/products/${productId}`).set("Cookie", cookie);
+  }
+
   describe("without a session", () => {
     it.each([
       ["POST", "/products"],
@@ -66,6 +77,30 @@ describe("products", () => {
 
       expect(res.status).toBe(401);
       expect(res.body).toEqual({ error: "Unauthorized" });
+    });
+
+    it("PATCH /products/:id returns 401 and changes nothing", async () => {
+      const rope = await postRope();
+
+      const res = await app()
+        .patch(`/products/${rope.body.id}`)
+        .send({ name: "Blue rope" });
+
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "Unauthorized" });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.body).toEqual(rope.body);
+    });
+
+    it("DELETE /products/:id returns 401 and deletes nothing", async () => {
+      const rope = await postRope();
+
+      const res = await app().delete(`/products/${rope.body.id}`);
+
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "Unauthorized" });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.status).toBe(200);
     });
 
     it("creates no product", async () => {
@@ -691,5 +726,273 @@ describe("products", () => {
         });
       },
     );
+  });
+
+  describe("PATCH /products/:id", () => {
+    it("renames a product and returns it with its stock level", async () => {
+      const rope = await postRope();
+      await postReceipt(rope.body.id, { quantity: 2.5 });
+
+      const res = await patchProduct(rope.body.id, { name: "Blue rope" });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        id: rope.body.id,
+        name: "Blue rope",
+        sku: "R-1",
+        unit: "m",
+        stockLevel: 2.5,
+      });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.body).toEqual(res.body);
+    });
+
+    it("changes the SKU, trimmed, and keeps the product unique by its new SKU", async () => {
+      const rope = await postRope();
+
+      const res = await patchProduct(rope.body.id, { sku: "  Rope-Blue " });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ name: "Rope", sku: "Rope-Blue" });
+      const taken = await postProduct({
+        name: "Other rope",
+        sku: "ROPE-BLUE",
+        unit: "m",
+      });
+      expect(taken.status).toBe(409);
+      const freed = await postProduct({
+        name: "Other rope",
+        sku: "r-1",
+        unit: "m",
+      });
+      expect(freed.status).toBe(201);
+    });
+
+    it.each([
+      ["the same letter case", "Ä-20"],
+      ["another letter case", "ä-20"],
+      ["a decomposed form of the same letter", "Ä-20"],
+    ])(
+      "returns 409 and changes nothing for a SKU of another product, in %s",
+      async (_, sku) => {
+        const rope = await postRope();
+        await postProduct({ name: "Bolts", sku: "Ä-20", unit: "pcs" });
+
+        const res = await patchProduct(rope.body.id, { name: "Bolt", sku });
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({
+          error: "A product with this SKU already exists",
+        });
+        const stored = await getProduct(rope.body.id);
+        expect(stored.body).toEqual(rope.body);
+      },
+    );
+
+    it("changes only the letter case of the product's own SKU", async () => {
+      const rope = await postRope();
+
+      const res = await patchProduct(rope.body.id, { sku: "r-1" });
+
+      expect(res.status).toBe(200);
+      expect(res.body.sku).toBe("r-1");
+    });
+
+    it("changes the unit of a product without stock movements", async () => {
+      const rope = await postRope();
+
+      const res = await patchProduct(rope.body.id, { unit: "kg" });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ unit: "kg", stockLevel: 0 });
+    });
+
+    it("returns 409 and changes nothing for a unit change of a product with stock movements", async () => {
+      const rope = await postRope();
+      await postReceipt(rope.body.id, { quantity: 10 });
+
+      const res = await patchProduct(rope.body.id, {
+        name: "Blue rope",
+        unit: "kg",
+      });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: "The unit of a product with stock movements cannot change",
+      });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.body).toMatchObject({ name: "Rope", unit: "m" });
+    });
+
+    it("accepts the same unit for a product with stock movements", async () => {
+      const rope = await postRope();
+      await postReceipt(rope.body.id, { quantity: 10 });
+
+      const res = await patchProduct(rope.body.id, {
+        name: "Blue rope",
+        unit: "m",
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        name: "Blue rope",
+        unit: "m",
+        stockLevel: 10,
+      });
+    });
+
+    it.each([
+      ["an empty name", { name: "  " }, "Name must have 1 to 200 characters"],
+      [
+        "a name of 201 characters",
+        { name: "n".repeat(201) },
+        "Name must have 1 to 200 characters",
+      ],
+      ["an empty SKU", { sku: " \t " }, "SKU must have 1 to 64 characters"],
+      [
+        "a SKU of 65 characters",
+        { sku: "S".repeat(65) },
+        "SKU must have 1 to 64 characters",
+      ],
+      [
+        "a SKU with a control character",
+        { sku: "R\t1" },
+        "SKU must not contain control characters",
+      ],
+      ["an unknown unit", { unit: "box" }, "Unit must be one of pcs, kg, l, m"],
+      ["a name that is not a string", { name: 5 }, "Name must be a string"],
+      ["a null SKU", { sku: null }, "SKU must be a string"],
+      ["an unknown field", { stockLevel: 5 }, "Unknown field: stockLevel"],
+    ])("returns 400 and changes nothing for %s", async (_, fields, error) => {
+      const rope = await postRope();
+
+      const res = await patchProduct(rope.body.id, {
+        name: "Blue rope",
+        ...fields,
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.body).toEqual(rope.body);
+    });
+
+    it("returns 400 for an empty body", async () => {
+      const rope = await postRope();
+
+      const res = await patchProduct(rope.body.id, {});
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Request body must have at least one of name, sku, unit",
+      });
+    });
+
+    it.each([
+      ["an array", [{ name: "Rope" }]],
+      ["a string", "Rope"],
+      ["null", null],
+    ])("returns 400 for a body that is %s", async (_, body) => {
+      const rope = await postRope();
+
+      const res = await app()
+        .patch(`/products/${rope.body.id}`)
+        .set("Cookie", cookie)
+        .set("Content-Type", "application/json")
+        .send(JSON.stringify(body));
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.any(String) });
+    });
+
+    it("returns 400 without a body", async () => {
+      const rope = await postRope();
+
+      const res = await app()
+        .patch(`/products/${rope.body.id}`)
+        .set("Cookie", cookie);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.any(String) });
+    });
+
+    it("returns 404 for an unknown product", async () => {
+      const res = await patchProduct(999, { name: "Rope" });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found" });
+    });
+
+    it("returns 400 for an invalid product id", async () => {
+      const res = await patchProduct("abc", { name: "Rope" });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Product id must be a positive integer",
+      });
+    });
+  });
+
+  describe("DELETE /products/:id", () => {
+    it("deletes a product without stock movements", async () => {
+      const rope = await postRope();
+
+      const res = await deleteProduct(rope.body.id);
+
+      expect(res.status).toBe(204);
+      expect(res.body).toEqual({});
+      const stored = await getProduct(rope.body.id);
+      expect(stored.status).toBe(404);
+      const list = await getProducts();
+      expect(list.body).toEqual([]);
+    });
+
+    it("frees the SKU of the deleted product", async () => {
+      const rope = await postRope();
+      await deleteProduct(rope.body.id);
+
+      const res = await postRope();
+
+      expect(res.status).toBe(201);
+    });
+
+    it("returns 409 and deletes nothing for a product with stock movements", async () => {
+      const rope = await postRope();
+      await postReceipt(rope.body.id, { quantity: 10 });
+
+      const res = await deleteProduct(rope.body.id);
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: "A product with stock movements cannot be deleted",
+      });
+      const stored = await getProduct(rope.body.id);
+      expect(stored.body).toEqual({ ...rope.body, stockLevel: 10 });
+    });
+
+    it("returns 404 for an unknown product", async () => {
+      const res = await deleteProduct(999);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found" });
+    });
+
+    it("returns 404 for a product that was already deleted", async () => {
+      const rope = await postRope();
+      await deleteProduct(rope.body.id);
+
+      const res = await deleteProduct(rope.body.id);
+
+      expect(res.status).toBe(404);
+    });
+
+    it("returns 400 for an invalid product id", async () => {
+      const res = await deleteProduct("abc");
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Product id must be a positive integer",
+      });
+    });
   });
 });
