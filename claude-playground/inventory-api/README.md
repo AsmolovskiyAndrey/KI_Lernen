@@ -3,7 +3,7 @@
 Inventory API for a small shop. TypeScript, Express 5, Drizzle ORM and SQLite.
 
 Signed-in workers keep the list of products of the warehouse and record
-receipts. Every product shows its current stock level.
+receipts and write-offs. Every product shows its current stock level.
 
 ## Requirements
 
@@ -169,18 +169,19 @@ A product is a kind of goods that the warehouse keeps (see `GLOSSARY.md`).
 Every products endpoint needs a session; without one the answer is
 `401 {"error":"Unauthorized"}`.
 
-| Endpoint                      | Success                                             |
-| ----------------------------- | --------------------------------------------------- |
-| `POST /products`              | `201` the new product                               |
-| `GET /products`               | `200` all products, sorted by SKU (any letter case) |
-| `GET /products/:id`           | `200` the product                                   |
-| `PATCH /products/:id`         | `200` the changed product                           |
-| `DELETE /products/:id`        | `204` no body                                       |
-| `POST /products/:id/receipts` | `201` the new receipt (a stock movement)            |
+| Endpoint                        | Success                                             |
+| ------------------------------- | --------------------------------------------------- |
+| `POST /products`                | `201` the new product                               |
+| `GET /products`                 | `200` all products, sorted by SKU (any letter case) |
+| `GET /products/:id`             | `200` the product                                   |
+| `PATCH /products/:id`           | `200` the changed product                           |
+| `DELETE /products/:id`          | `204` no body                                       |
+| `POST /products/:id/receipts`   | `201` the new receipt (a stock movement)            |
+| `POST /products/:id/write-offs` | `201` the new write-off (a stock movement)          |
 
 A product is `{ "id", "name", "sku", "unit", "stockLevel" }`. A new product
-has a stock level of 0. The stock level is the sum of all receipts of the
-product (see "Receipts").
+has a stock level of 0. The stock level is all receipts minus all write-offs
+of the product (see "Receipts" and "Write-offs").
 
 ```sh
 curl -i -b cookies.txt -H "Content-Type: application/json" \
@@ -274,6 +275,35 @@ receipts of 0.1 kg give a stock level of 0.3.
 
 Errors: `400` for an invalid body or id, `404 {"error":"Product not found"}`
 for an unknown product.
+
+## Write-offs
+
+A write-off records that a quantity of a product left the warehouse, for any
+reason, including a sale. It lowers the stock level of the product. The note
+can say why.
+
+```sh
+curl -i -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"quantity":0.5,"note":"Sale 0815"}' \
+  http://localhost:3000/products/1/write-offs
+# HTTP/1.1 201 Created
+# {"id":2,"productId":1,"type":"write-off","quantity":0.5,"note":"Sale 0815",
+#  "recordedAt":"2026-12-26T11:00:00.000Z","recordedBy":{"id":1,"name":"Anna Schmidt"}}
+```
+
+The body has the same rules as for a receipt. A write-off can remove at most
+the current stock level, so the stock level is never negative. A write-off of
+exactly the stock level leaves 0.
+
+Errors: `400` for an invalid body or id, `404 {"error":"Product not found"}`
+for an unknown product, and for more than the stock level:
+
+```
+HTTP/1.1 409 Conflict
+{"error":"Insufficient stock","stockLevel":2}
+```
+
+`stockLevel` is the current stock level; nothing is recorded.
 
 ## Configuration
 

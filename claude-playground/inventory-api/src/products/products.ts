@@ -35,7 +35,11 @@ export type StockMovement = {
 };
 
 export type ProductErrorCode =
-  "invalid_input" | "not_found" | "duplicate_sku" | "has_stock_movements";
+  | "invalid_input"
+  | "not_found"
+  | "duplicate_sku"
+  | "has_stock_movements"
+  | "insufficient_stock";
 
 /** An expected failure of a products operation. Nothing was changed. */
 export class ProductError extends Error {
@@ -45,6 +49,18 @@ export class ProductError extends Error {
   constructor(code: ProductErrorCode, message: string) {
     super(message);
     this.code = code;
+  }
+}
+
+/** A write-off of more than the stock level. Nothing was recorded. */
+export class InsufficientStockError extends ProductError {
+  override name = "InsufficientStockError";
+  /** The current stock level, in the product's unit. */
+  readonly stockLevel: number;
+
+  constructor(stockLevel: number) {
+    super("insufficient_stock", "Insufficient stock");
+    this.stockLevel = stockLevel;
   }
 }
 
@@ -221,11 +237,14 @@ const productColumns = {
   unit: products.unit,
 };
 
+/** A database transaction, as `db.transaction` passes it to its callback. */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 /**
  * Products that match `where` (all without it), each with its stock level
  * in thousandths: all its receipts minus all its write-offs (ADR 0005).
  */
-function selectProductsWithStock(db: Db, where?: SQL) {
+function selectProductsWithStock(db: Db | Tx, where?: SQL) {
   const stockLevelThousandths = sql<number>`coalesce(sum(
     case when ${stockMovements.type} = ${"receipt" satisfies StockMovementType}
       then ${stockMovements.quantity} else -${stockMovements.quantity} end
@@ -272,6 +291,31 @@ function toStockMovement(row: StockMovementRow): StockMovement {
     quantity: fromThousandths(row.quantity),
     recordedAt: row.recordedAt.toISOString(),
   };
+}
+
+/**
+ * Inserts a stock movement recorded now by `recordedBy`. `quantity` is in
+ * thousandths and already checked.
+ */
+function insertStockMovement(
+  tx: Tx,
+  movement: {
+    productId: number;
+    type: StockMovementType;
+    quantity: number;
+    note: string | null;
+  },
+  recordedBy: Pick<Worker, "id" | "name">,
+): StockMovement {
+  const row = tx
+    .insert(stockMovements)
+    .values({ ...movement, workerId: recordedBy.id, recordedAt: new Date() })
+    .returning(stockMovementColumns)
+    .get();
+  return toStockMovement({
+    ...row,
+    recordedBy: { id: recordedBy.id, name: recordedBy.name },
+  });
 }
 
 /**
@@ -384,6 +428,53 @@ export function deleteProduct(db: Db, rawId: string): void {
 }
 
 /**
+ * Records a stock movement of `type` for the product with the id from a URL
+ * path segment. `input` is the request body as the client sent it:
+ * `{ quantity, note? }`. The server sets the time; `recordedBy` is the
+ * signed-in worker. A write-off of more than the stock level is refused.
+ */
+function recordStockMovement(
+  db: Db,
+  type: StockMovementType,
+  rawProductId: string,
+  input: unknown,
+  recordedBy: Pick<Worker, "id" | "name">,
+): StockMovement {
+  const productId = parseProductId(rawProductId);
+  const fields = parse(movementSchema, input);
+  const quantity = parseQuantity(fields.quantity);
+  const note = checkNote(fields.note);
+
+  // The stock check and the insert run in one synchronous transaction, so no
+  // other write-off can change the stock level between them (ADR 0005).
+  // `immediate` takes the write lock at BEGIN: a writer in another process
+  // waits for it and then sees the new stock level, instead of failing with
+  // SQLITE_BUSY when it upgrades a read lock.
+  return db.transaction(
+    (tx) => {
+      const product = selectProductsWithStock(
+        tx,
+        eq(products.id, productId),
+      ).get();
+      if (product === undefined) throw productNotFound();
+      checkQuantityForUnit(quantity, product.unit);
+      if (type === "write-off" && quantity > product.stockLevelThousandths) {
+        throw new InsufficientStockError(
+          fromThousandths(product.stockLevelThousandths),
+        );
+      }
+
+      return insertStockMovement(
+        tx,
+        { productId, type, quantity, note },
+        recordedBy,
+      );
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
  * Records a receipt of the product with the id from a URL path segment.
  * `input` is the request body as the client sent it: `{ quantity, note? }`.
  * The server sets the time; `recordedBy` is the signed-in worker.
@@ -394,35 +485,19 @@ export function recordReceipt(
   input: unknown,
   recordedBy: Pick<Worker, "id" | "name">,
 ): StockMovement {
-  const productId = parseProductId(rawProductId);
-  const fields = parse(movementSchema, input);
-  const quantity = parseQuantity(fields.quantity);
-  const note = checkNote(fields.note);
+  return recordStockMovement(db, "receipt", rawProductId, input, recordedBy);
+}
 
-  return db.transaction((tx) => {
-    const product = tx
-      .select({ unit: products.unit })
-      .from(products)
-      .where(eq(products.id, productId))
-      .get();
-    if (product === undefined) throw productNotFound();
-    checkQuantityForUnit(quantity, product.unit);
-
-    const row = tx
-      .insert(stockMovements)
-      .values({
-        productId,
-        type: "receipt",
-        quantity,
-        note,
-        workerId: recordedBy.id,
-        recordedAt: new Date(),
-      })
-      .returning(stockMovementColumns)
-      .get();
-    return toStockMovement({
-      ...row,
-      recordedBy: { id: recordedBy.id, name: recordedBy.name },
-    });
-  });
+/**
+ * Records a write-off of the product with the id from a URL path segment.
+ * `input` is the request body as the client sent it: `{ quantity, note? }`.
+ * A write-off of more than the stock level throws `InsufficientStockError`.
+ */
+export function recordWriteOff(
+  db: Db,
+  rawProductId: string,
+  input: unknown,
+  recordedBy: Pick<Worker, "id" | "name">,
+): StockMovement {
+  return recordStockMovement(db, "write-off", rawProductId, input, recordedBy);
 }
