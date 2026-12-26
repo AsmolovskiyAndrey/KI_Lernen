@@ -45,6 +45,25 @@ export function validateNewPassword(raw: string): PasswordValidation {
   return { ok: true, password };
 }
 
+/**
+ * Checks a password typed at login and returns it normalized to NFC.
+ * Only empty and over-long passwords fail here; the 15-character minimum
+ * applies to new passwords, not to login.
+ */
+export function validateLoginPassword(raw: string): PasswordValidation {
+  const password = normalizePassword(raw);
+  if (password === "") {
+    return { ok: false, error: "Password must not be empty" };
+  }
+  if (codePointLength(password) > MAX_PASSWORD_LENGTH) {
+    return {
+      ok: false,
+      error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters`,
+    };
+  }
+  return { ok: true, password };
+}
+
 // scrypt cost: OWASP Password Storage Cheat Sheet minimum (N=2^17, r=8, p=1).
 // Each hash needs 128 * N * r bytes = 128 MiB of memory.
 const SCRYPT_N = 2 ** 17;

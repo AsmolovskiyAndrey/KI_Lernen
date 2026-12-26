@@ -4,7 +4,7 @@ import { openDatabase } from "./db/client.ts";
 
 const config = loadConfig();
 const db = openDatabase(config.DATABASE_URL);
-const app = createApp(db);
+const app = createApp(db, { cookieSecure: config.COOKIE_SECURE });
 
 const server = app.listen(config.PORT, (error) => {
   if (error) throw error;

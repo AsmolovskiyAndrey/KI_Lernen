@@ -16,7 +16,9 @@ describe("unknown route", () => {
   });
 
   it("returns 404 with a JSON error", async () => {
-    const res = await request(createApp(db)).get("/does-not-exist");
+    const res = await request(createApp(db, { cookieSecure: true })).get(
+      "/does-not-exist",
+    );
 
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "Not found" });

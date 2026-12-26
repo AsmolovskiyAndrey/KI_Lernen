@@ -16,14 +16,16 @@ describe("GET /health", () => {
   });
 
   it("returns 200 when the database answers", async () => {
-    const res = await request(createApp(db)).get("/health");
+    const res = await request(createApp(db, { cookieSecure: true })).get(
+      "/health",
+    );
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok", db: "up" });
   });
 
   it("returns 503 when the database is down", async () => {
-    const app = createApp(db);
+    const app = createApp(db, { cookieSecure: true });
     db.$client.close();
 
     const res = await request(app).get("/health");

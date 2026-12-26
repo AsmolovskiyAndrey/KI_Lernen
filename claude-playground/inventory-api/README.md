@@ -2,7 +2,7 @@
 
 Inventory API for a small shop. TypeScript, Express 5, Drizzle ORM and SQLite.
 
-This is the project skeleton. It has no business endpoints yet, only `GET /health`.
+It has no business endpoints yet, only `GET /health` and `POST /auth/login`.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ Workers sign in with an email and a password. There is no public registration:
 the server operator creates workers with a CLI command.
 
 ```sh
-npm run db:migrate    # once, creates the workers table
+npm run db:migrate    # once, creates the tables
 npm run worker:create -- --email anna@example.com --name "Anna Schmidt"
 ```
 
@@ -65,12 +65,43 @@ curl http://localhost:3000/health
 
 `GET /health` returns `503 {"status":"error","db":"down"}` when the database does not answer.
 
+## Log in
+
+A worker logs in with email and password. The server creates a session and
+sets the `session` cookie (`HttpOnly`, `SameSite=Strict`, valid 7 days, never
+extended). Every login creates a new session, so a worker can be signed in on
+several devices.
+
+For local HTTP, set `COOKIE_SECURE=false` in `.env`. With the default `true`
+the cookie has the `Secure` flag, and clients send it back only over HTTPS.
+
+```sh
+curl -i -c cookies.txt -H "Content-Type: application/json" \
+  -d '{"email":"anna@example.com","password":"your password here"}' \
+  http://localhost:3000/auth/login
+# HTTP/1.1 200 OK
+# Set-Cookie: session=...; Max-Age=604800; Path=/; Expires=...; HttpOnly; SameSite=Strict
+# {"id":1,"email":"anna@example.com","name":"Anna Schmidt"}
+```
+
+`-c cookies.txt` saves the cookie. Send it with later requests with
+`-b cookies.txt`. The file holds a valid session token: keep it private and
+delete it when you are done.
+
+The email is case-insensitive and may have surrounding spaces. Errors:
+
+| Status | Body                                    | When                                                                                                        |
+| ------ | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `400`  | `{"error":"..."}`                       | Malformed JSON, `email` or `password` missing or not a string, empty password, password over 128 characters |
+| `401`  | `{"error":"Invalid email or password"}` | Unknown email or wrong password (the same answer for both)                                                  |
+
 ## Configuration
 
-| Variable       | Default         | Meaning                     |
-| -------------- | --------------- | --------------------------- |
-| `PORT`         | `3000`          | HTTP port                   |
-| `DATABASE_URL` | `./data/dev.db` | Path to the SQLite database |
+| Variable        | Default         | Meaning                                                     |
+| --------------- | --------------- | ----------------------------------------------------------- |
+| `PORT`          | `3000`          | HTTP port                                                   |
+| `DATABASE_URL`  | `./data/dev.db` | Path to the SQLite database                                 |
+| `COOKIE_SECURE` | `true`          | `Secure` flag of the session cookie; `false` for local HTTP |
 
 ## Scripts
 
@@ -89,11 +120,13 @@ curl http://localhost:3000/health
 ## Project layout
 
 ```
-src/app.ts      createApp(db): routes, 404 and error handlers
+src/app.ts      createApp(db, options): routes, 404 and error handlers
 src/server.ts   starts the server, graceful shutdown
 src/config/     environment variables
 src/db/         Drizzle client and schema
 src/workers/    worker accounts, password rules, email normalization
+src/sessions/   session tokens and their storage
+src/auth/       POST /auth/login
 src/cli/        CLI commands for the server operator
 src/health/     GET /health
 test/           tests
