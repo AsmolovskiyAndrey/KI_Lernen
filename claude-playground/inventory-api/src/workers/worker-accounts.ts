@@ -17,7 +17,10 @@ export type WorkerAccountErrorCode =
   | "invalid_name"
   | "invalid_password"
   | "duplicate_email"
-  | "unknown_worker";
+  | "deactivated_email"
+  | "unknown_worker"
+  | "already_deactivated"
+  | "not_deactivated";
 
 /** An expected failure of a worker accounts operation. Nothing was changed. */
 export class WorkerAccountError extends Error {
@@ -62,6 +65,13 @@ export async function createWorker(db: Db, input: NewWorker): Promise<Worker> {
     .returning(workerColumns)
     .all();
   if (worker === undefined) {
+    if (findByEmail(db, email)?.deactivatedAt != null) {
+      throw new WorkerAccountError(
+        "deactivated_email",
+        `The worker with email ${email} is deactivated. ` +
+          'Use "npm run worker:reactivate" to give them access back',
+      );
+    }
     throw new WorkerAccountError(
       "duplicate_email",
       `A worker with email ${email} already exists`,
@@ -108,7 +118,10 @@ export async function verifyCredentials(
     await verifyPassword(password, await getDummyHash());
     return null;
   }
-  if (!(await verifyPassword(password, worker.passwordHash))) return null;
+  // A deactivated worker still costs one full verification, so the response
+  // time does not reveal that the account exists (ADR 0004).
+  const matches = await verifyPassword(password, worker.passwordHash);
+  if (!matches || worker.deactivatedAt !== null) return null;
   return { id: worker.id, email: worker.email, name: worker.name };
 }
 
@@ -133,7 +146,7 @@ function lookupEmail(email: string): string {
  * Gives a worker a new password and deletes all their sessions, so every
  * device must log in again. The email is matched case-insensitively and
  * without surrounding spaces. The new password follows the same rules as in
- * `createWorker`.
+ * `createWorker`. Works for a deactivated worker and does not give access back.
  */
 export async function resetPassword(
   db: Db,
@@ -163,17 +176,60 @@ export async function resetPassword(
 }
 
 /**
- * Deletes a worker. All their sessions go with them (`ON DELETE CASCADE`).
- * The email is matched case-insensitively and without surrounding spaces.
+ * Deactivates a worker and deletes all their sessions in one transaction, so
+ * they lose access at once (ADR 0004). The record stays. The email is matched
+ * case-insensitively and without surrounding spaces.
  */
-export function deleteWorker(db: Db, email: string): Worker {
+export function deactivateWorker(db: Db, email: string): Worker {
   const normalized = lookupEmail(email);
 
-  const [worker] = db
-    .delete(workers)
-    .where(eq(workers.email, normalized))
-    .returning(workerColumns)
-    .all();
-  if (worker === undefined) throw unknownWorker(email);
-  return worker;
+  return db.transaction((tx) => {
+    const found = findByEmail(tx, normalized);
+    if (found === undefined) throw unknownWorker(email);
+    if (found.deactivatedAt !== null) {
+      throw new WorkerAccountError(
+        "already_deactivated",
+        `Worker ${found.email} is already deactivated`,
+      );
+    }
+    const [worker] = tx
+      .update(workers)
+      .set({ deactivatedAt: new Date() })
+      .where(eq(workers.id, found.id))
+      .returning(workerColumns)
+      .all();
+    tx.delete(sessions).where(eq(sessions.workerId, found.id)).run();
+    return worker!;
+  });
+}
+
+/**
+ * Gives a deactivated worker access back. Their password stays the same.
+ * The email is matched case-insensitively and without surrounding spaces.
+ */
+export function reactivateWorker(db: Db, email: string): Worker {
+  const normalized = lookupEmail(email);
+
+  return db.transaction((tx) => {
+    const found = findByEmail(tx, normalized);
+    if (found === undefined) throw unknownWorker(email);
+    if (found.deactivatedAt === null) {
+      throw new WorkerAccountError(
+        "not_deactivated",
+        `Worker ${found.email} is not deactivated`,
+      );
+    }
+    const [worker] = tx
+      .update(workers)
+      .set({ deactivatedAt: null })
+      .where(eq(workers.id, found.id))
+      .returning(workerColumns)
+      .all();
+    return worker!;
+  });
+}
+
+/** The stored worker with this normalized email, password hash included. */
+function findByEmail(db: Pick<Db, "select">, normalized: string) {
+  return db.select().from(workers).where(eq(workers.email, normalized)).get();
 }

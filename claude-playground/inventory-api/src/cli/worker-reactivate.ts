@@ -1,14 +1,14 @@
-// npm run worker:delete -- --email <email>
-// Deletes a worker and all their sessions, so they lose access at once.
+// npm run worker:reactivate -- --email <email>
+// Gives a deactivated worker access back. Their password stays the same.
 
 import { loadConfig } from "../config/env.ts";
 import { openDatabase } from "../db/client.ts";
-import { deleteWorker } from "../workers/worker-accounts.ts";
+import { reactivateWorker } from "../workers/worker-accounts.ts";
 import { readEmailArgument, reportFailure } from "./worker-cli.ts";
 
-const usage = "Usage: npm run worker:delete -- --email <email>";
+const usage = "Usage: npm run worker:reactivate -- --email <email>";
 
-const nothingChanged = "No worker was deleted.";
+const nothingChanged = "No worker was reactivated.";
 
 function main(): number {
   const email = readEmailArgument();
@@ -19,10 +19,10 @@ function main(): number {
 
   const db = openDatabase(loadConfig().DATABASE_URL);
   try {
-    const worker = deleteWorker(db, email);
+    const worker = reactivateWorker(db, email);
     console.log(
-      `Deleted worker #${worker.id}: ${worker.name} <${worker.email}>. ` +
-        "All their sessions have ended.",
+      `Reactivated worker #${worker.id}: ${worker.name} <${worker.email}>. ` +
+        "They can sign in with their current password.",
     );
     return 0;
   } finally {

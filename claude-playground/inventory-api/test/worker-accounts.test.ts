@@ -5,7 +5,8 @@ import { createSession } from "../src/sessions/sessions.ts";
 import { verifyPassword } from "../src/workers/password.ts";
 import {
   createWorker,
-  deleteWorker,
+  deactivateWorker,
+  reactivateWorker,
   resetPassword,
   verifyCredentials,
   WorkerAccountError,
@@ -145,6 +146,37 @@ describe("createWorker", () => {
     });
     expect(storedWorkers(db).map((w) => w.name)).toEqual(["Anna"]);
   });
+
+  it.each([
+    ["the same email", "anna@example.com"],
+    ["another letter case", "ANNA@Example.com"],
+  ])(
+    "rejects the email of a deactivated worker (%s) and points to worker:reactivate",
+    async (_, email) => {
+      await createWorker(db, {
+        email: "anna@example.com",
+        name: "Anna",
+        password: validPassword,
+      });
+      deactivateWorker(db, "anna@example.com");
+      const before = storedWorkers(db);
+
+      const result = createWorker(db, {
+        email,
+        name: "Another Anna",
+        password: validPassword,
+      });
+
+      await expect(result).rejects.toBeInstanceOf(WorkerAccountError);
+      await expect(result).rejects.toMatchObject({
+        code: "deactivated_email",
+        message:
+          "The worker with email anna@example.com is deactivated. " +
+          'Use "npm run worker:reactivate" to give them access back',
+      });
+      expect(storedWorkers(db)).toEqual(before);
+    },
+  );
 });
 
 describe("createWorker password rules", () => {
@@ -326,6 +358,30 @@ describe("resetPassword", () => {
     ).toBeNull();
   });
 
+  it("works for a deactivated worker and does not give access back", async () => {
+    const anna = await createWorker(db, {
+      email: "anna@example.com",
+      name: "Anna",
+      password: validPassword,
+    });
+    deactivateWorker(db, "anna@example.com");
+
+    expect(await resetPassword(db, "anna@example.com", newPassword)).toEqual(
+      anna,
+    );
+
+    expect(
+      await verifyCredentials(db, "anna@example.com", newPassword),
+    ).toBeNull();
+    reactivateWorker(db, "anna@example.com");
+    expect(
+      await verifyCredentials(db, "anna@example.com", newPassword),
+    ).toEqual(anna);
+    expect(
+      await verifyCredentials(db, "anna@example.com", validPassword),
+    ).toBeNull();
+  });
+
   it("deletes all sessions of the worker and keeps those of others", async () => {
     const { ben } = await createAnnaAndBen(db);
 
@@ -426,7 +482,7 @@ describe("resetPassword", () => {
   });
 });
 
-describe("deleteWorker", () => {
+describe("deactivateWorker", () => {
   let db: Db;
 
   beforeEach(() => {
@@ -437,14 +493,23 @@ describe("deleteWorker", () => {
     closeTestDb(db);
   });
 
-  it("deletes the worker and all their sessions and keeps the others", async () => {
+  it("deactivates the worker and deletes all their sessions, keeping the record and other workers", async () => {
     const { anna, ben } = await createAnnaAndBen(db);
 
-    const deleted = deleteWorker(db, "anna@example.com");
+    const deactivated = deactivateWorker(db, "anna@example.com");
 
-    expect(deleted).toEqual(anna);
-    expect(storedWorkers(db).map((w) => w.email)).toEqual(["ben@example.com"]);
+    expect(deactivated).toEqual(anna);
     expect(storedSessionOwners(db)).toEqual([ben.id]);
+    expect(storedWorkers(db).map((w) => w.email)).toEqual([
+      "anna@example.com",
+      "ben@example.com",
+    ]);
+    expect(
+      await verifyCredentials(db, "anna@example.com", validPassword),
+    ).toBeNull();
+    expect(
+      await verifyCredentials(db, "ben@example.com", validPassword),
+    ).toEqual(ben);
   });
 
   it.each([
@@ -455,7 +520,7 @@ describe("deleteWorker", () => {
     const workersBefore = storedWorkers(db);
     const sessionsBefore = storedSessionOwners(db);
 
-    expect(() => deleteWorker(db, email)).toThrow(
+    expect(() => deactivateWorker(db, email)).toThrow(
       expect.objectContaining({
         name: "WorkerAccountError",
         code: "unknown_worker",
@@ -469,7 +534,84 @@ describe("deleteWorker", () => {
   it("finds the worker by email in any letter case and with surrounding spaces", async () => {
     const { anna, ben } = await createAnnaAndBen(db);
 
-    expect(deleteWorker(db, "  ANNA@Example.com\t")).toEqual(anna);
-    expect(storedWorkers(db).map((w) => w.id)).toEqual([ben.id]);
+    expect(deactivateWorker(db, "  ANNA@Example.com\t")).toEqual(anna);
+    expect(storedSessionOwners(db)).toEqual([ben.id]);
+  });
+
+  it("rejects an already deactivated worker and changes nothing", async () => {
+    const { anna } = await createAnnaAndBen(db);
+    deactivateWorker(db, "anna@example.com");
+    // A session that exists anyway, for example from a concurrent login.
+    createSession(db, anna.id);
+    const workersBefore = storedWorkers(db);
+    const sessionsBefore = storedSessionOwners(db);
+
+    expect(() => deactivateWorker(db, "ANNA@example.com")).toThrow(
+      expect.objectContaining({
+        name: "WorkerAccountError",
+        code: "already_deactivated",
+        message: "Worker anna@example.com is already deactivated",
+      }),
+    );
+    expect(storedWorkers(db)).toEqual(workersBefore);
+    expect(storedSessionOwners(db)).toEqual(sessionsBefore);
+  });
+});
+
+describe("reactivateWorker", () => {
+  let db: Db;
+
+  beforeEach(() => {
+    db = createTestDb();
+  });
+
+  afterEach(() => {
+    closeTestDb(db);
+  });
+
+  it("gives a deactivated worker access back with the same password", async () => {
+    const { anna } = await createAnnaAndBen(db);
+    deactivateWorker(db, "anna@example.com");
+
+    const reactivated = reactivateWorker(db, "  ANNA@Example.com\t");
+
+    expect(reactivated).toEqual(anna);
+    expect(
+      await verifyCredentials(db, "anna@example.com", validPassword),
+    ).toEqual(anna);
+  });
+
+  it.each([
+    ["an unknown email", "carla@example.com"],
+    ["an invalid email", "not an email"],
+  ])("rejects %s and changes nothing", async (_, email) => {
+    await createAnnaAndBen(db);
+    deactivateWorker(db, "anna@example.com");
+    const before = storedWorkers(db);
+
+    expect(() => reactivateWorker(db, email)).toThrow(
+      expect.objectContaining({
+        name: "WorkerAccountError",
+        code: "unknown_worker",
+        message: `No worker with email ${email}`,
+      }),
+    );
+    expect(storedWorkers(db)).toEqual(before);
+  });
+
+  it("rejects an active worker and changes nothing", async () => {
+    await createAnnaAndBen(db);
+    const workersBefore = storedWorkers(db);
+    const sessionsBefore = storedSessionOwners(db);
+
+    expect(() => reactivateWorker(db, "anna@example.com")).toThrow(
+      expect.objectContaining({
+        name: "WorkerAccountError",
+        code: "not_deactivated",
+        message: "Worker anna@example.com is not deactivated",
+      }),
+    );
+    expect(storedWorkers(db)).toEqual(workersBefore);
+    expect(storedSessionOwners(db)).toEqual(sessionsBefore);
   });
 });

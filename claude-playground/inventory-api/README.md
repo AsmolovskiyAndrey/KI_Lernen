@@ -69,21 +69,38 @@ Repeat new password:
 Reset the password of worker #1: Anna Schmidt <anna@example.com>. All their sessions have ended.
 ```
 
-## Delete a worker
+## Deactivate a worker
 
-When a worker leaves, the server operator deletes them:
+Workers are never deleted, so stock movements always show who recorded them.
+When a worker leaves, the server operator deactivates them:
 
 ```sh
-npm run worker:delete -- --email anna@example.com
-# Deleted worker #1: Anna Schmidt <anna@example.com>. All their sessions have ended.
+npm run worker:deactivate -- --email anna@example.com
+# Deactivated worker #1: Anna Schmidt <anna@example.com>. All their sessions have ended.
 ```
 
-The command deletes the worker and all their sessions at once. It does not ask
-for confirmation, and it cannot be undone.
+The command marks the worker as deactivated and ends all their sessions at
+once. A deactivated worker cannot log in: login answers with the same
+`401 {"error":"Invalid email or password"}` as a wrong password. The record
+stays, and the email cannot be used for a new worker: `worker:create` refuses
+it and points to `worker:reactivate`. The command fails for a worker who is
+already deactivated.
 
-Both commands find the worker by email in any letter case and with surrounding
-spaces. For an unknown email they print `Error: No worker with email ...`,
-change nothing and exit with a non-zero code.
+When the worker comes back, the operator gives them access back:
+
+```sh
+npm run worker:reactivate -- --email anna@example.com
+# Reactivated worker #1: Anna Schmidt <anna@example.com>. They can sign in with their current password.
+```
+
+The password stays the same. `worker:reset-password` also works for a
+deactivated worker, for example to prepare a return, but it does not give
+access back. `worker:reactivate` fails for a worker who is not deactivated.
+
+The commands `worker:reset-password`, `worker:deactivate` and
+`worker:reactivate` find the worker by email in any letter case and with
+surrounding spaces. On an error, for example `Error: No worker with email ...`,
+they print the reason, change nothing and exit with a non-zero code.
 
 ## Run
 
@@ -167,7 +184,8 @@ Without a valid session the answer is `401 {"error":"Unauthorized"}`.
 | `npm run db:migrate`            | Apply migrations to the database              |
 | `npm run worker:create`         | Create a worker (password in a hidden prompt) |
 | `npm run worker:reset-password` | Set a new password, end the worker's sessions |
-| `npm run worker:delete`         | Delete a worker and their sessions            |
+| `npm run worker:deactivate`     | Deactivate a worker, end their sessions       |
+| `npm run worker:reactivate`     | Give a deactivated worker access back         |
 
 ## Project layout
 

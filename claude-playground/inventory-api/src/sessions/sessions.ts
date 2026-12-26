@@ -1,7 +1,7 @@
 // Session tokens and their storage (ADR 0003).
 
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { sessions, workers } from "../db/schema.ts";
 import type { Worker } from "../workers/worker-accounts.ts";
@@ -32,7 +32,8 @@ export function createSession(db: Db, workerId: number): string {
 /**
  * Finds the worker of a valid session by its plain token, or `null` when
  * there is none. A session is valid until `expires_at` (exclusive). An expired
- * session is deleted and treated as missing. Finding never extends a session.
+ * session is deleted and treated as missing. A session of a deactivated worker
+ * is treated as missing too (ADR 0004). Finding never extends a session.
  */
 export function findValidSession(db: Db, token: string): Worker | null {
   const tokenHash = hashToken(token);
@@ -45,7 +46,9 @@ export function findValidSession(db: Db, token: string): Worker | null {
     })
     .from(sessions)
     .innerJoin(workers, eq(sessions.workerId, workers.id))
-    .where(eq(sessions.tokenHash, tokenHash))
+    .where(
+      and(eq(sessions.tokenHash, tokenHash), isNull(workers.deactivatedAt)),
+    )
     .get();
   if (found === undefined) return null;
 

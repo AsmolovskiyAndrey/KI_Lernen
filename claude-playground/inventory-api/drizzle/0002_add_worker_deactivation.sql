@@ -1,0 +1,1 @@
+ALTER TABLE `workers` ADD `deactivated_at` integer;

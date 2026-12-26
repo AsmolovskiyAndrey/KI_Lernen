@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
 import { sessions } from "../src/db/schema.ts";
-import { createWorker, type Worker } from "../src/workers/worker-accounts.ts";
+import {
+  createWorker,
+  deactivateWorker,
+  reactivateWorker,
+  type Worker,
+} from "../src/workers/worker-accounts.ts";
 import {
   annaPassword as password,
   createAnna,
@@ -151,6 +156,27 @@ describe("POST /auth/login", () => {
     expect(res.body).toEqual({ error: "Invalid email or password" });
     expect(res.headers["set-cookie"]).toBeUndefined();
     expect(storedSessions(db)).toHaveLength(0);
+  });
+
+  it("returns the same 401 for a deactivated worker with the correct password", async () => {
+    deactivateWorker(db, "anna@example.com");
+
+    const res = await login({ email: "anna@example.com", password });
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Invalid email or password" });
+    expect(res.headers["set-cookie"]).toBeUndefined();
+    expect(storedSessions(db)).toHaveLength(0);
+  });
+
+  it("signs a worker in again after reactivation", async () => {
+    deactivateWorker(db, "anna@example.com");
+    reactivateWorker(db, "anna@example.com");
+
+    const res = await login({ email: "anna@example.com", password });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: anna.id });
   });
 
   it.each([

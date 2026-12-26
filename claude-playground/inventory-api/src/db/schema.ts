@@ -10,6 +10,11 @@ export const workers = sqliteTable("workers", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+  /**
+   * When the worker was deactivated (ADR 0004), or `null` for an active
+   * worker. A deactivated worker cannot sign in; the record stays.
+   */
+  deactivatedAt: integer("deactivated_at", { mode: "timestamp_ms" }),
 });
 
 export const sessions = sqliteTable("sessions", {

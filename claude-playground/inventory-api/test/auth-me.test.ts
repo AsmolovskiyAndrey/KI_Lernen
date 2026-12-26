@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
 import { sessions } from "../src/db/schema.ts";
-import type { Worker } from "../src/workers/worker-accounts.ts";
+import { createSession } from "../src/sessions/sessions.ts";
+import {
+  deactivateWorker,
+  type Worker,
+} from "../src/workers/worker-accounts.ts";
 import { createAnna, loginAsAnna } from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
@@ -60,6 +64,27 @@ describe("GET /auth/me", () => {
     db.delete(sessions).run();
 
     const res = await app().get("/auth/me").set("Cookie", cookie);
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
+  });
+
+  it("returns 401 once the worker is deactivated", async () => {
+    const cookie = await loginAsAnna(db);
+    deactivateWorker(db, "anna@example.com");
+
+    const res = await app().get("/auth/me").set("Cookie", cookie);
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
+  });
+
+  it("returns 401 for a session that a deactivated worker still has", async () => {
+    deactivateWorker(db, "anna@example.com");
+    // For example created by a login that raced with the deactivation.
+    const token = createSession(db, anna.id);
+
+    const res = await app().get("/auth/me").set("Cookie", `session=${token}`);
 
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ error: "Unauthorized" });

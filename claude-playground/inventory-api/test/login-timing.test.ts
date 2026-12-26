@@ -6,10 +6,11 @@ import { scrypt } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Db } from "../src/db/client.ts";
 import {
+  deactivateWorker,
   verifyCredentials,
   warmUpLogin,
 } from "../src/workers/worker-accounts.ts";
-import { createAnna } from "./helpers/auth.ts";
+import { annaPassword, createAnna } from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -48,4 +49,24 @@ it("after warm-up, the first login with an unknown email costs as much as one wi
 
   expect(wrongPassword).toBe(1);
   expect(unknownEmail).toBe(wrongPassword);
+});
+
+it("a login of a deactivated worker costs as much as one with a wrong password", async () => {
+  await createAnna(db);
+  await warmUpLogin();
+
+  const wrongPassword = await scryptCallsOf(() =>
+    verifyCredentials(db, "anna@example.com", "wrong password here"),
+  );
+  deactivateWorker(db, "anna@example.com");
+  const deactivatedCorrect = await scryptCallsOf(() =>
+    verifyCredentials(db, "anna@example.com", annaPassword),
+  );
+  const deactivatedWrong = await scryptCallsOf(() =>
+    verifyCredentials(db, "anna@example.com", "wrong password here"),
+  );
+
+  expect(wrongPassword).toBe(1);
+  expect(deactivatedCorrect).toBe(wrongPassword);
+  expect(deactivatedWrong).toBe(wrongPassword);
 });
