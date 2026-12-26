@@ -1,6 +1,6 @@
 # Worker authentication
 
-Status: ready-for-agent
+Status: archived
 
 ## Problem Statement
 

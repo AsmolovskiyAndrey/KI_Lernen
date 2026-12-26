@@ -6,6 +6,8 @@
 
 Issues are local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
 
+Archived features: a feature whose `spec.md` has `Status: archived` is closed. Read its spec and tickets only when the user asks for them; take facts from the code, `GLOSSARY.md` and `docs/adr/` instead.
+
 ### Triage labels
 
 Default five roles (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix), recorded as a `Status:` line. See `docs/agents/triage-labels.md`.

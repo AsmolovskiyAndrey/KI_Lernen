@@ -10,6 +10,13 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
+## Archived features
+
+A feature is archived when all its tickets are `done` and the user asks to archive it.
+
+- To archive: set `Status: archived` in its `spec.md`. The folder stays in place, so its path does not change.
+- The rule for reading archived features is in the project `CLAUDE.md`.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
