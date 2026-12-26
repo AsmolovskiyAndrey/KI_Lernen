@@ -23,7 +23,7 @@ describe("products", () => {
     return request(createApp(db, { cookieSecure: true }));
   }
 
-  function createProduct(body: unknown) {
+  function postProduct(body: unknown) {
     return app()
       .post("/products")
       .set("Cookie", cookie)
@@ -58,7 +58,7 @@ describe("products", () => {
 
   describe("POST /products", () => {
     it("creates a product with a stock level of 0", async () => {
-      const res = await createProduct({
+      const res = await postProduct({
         name: "Basmati rice",
         sku: "RICE-01",
         unit: "kg",
@@ -75,7 +75,7 @@ describe("products", () => {
     });
 
     it("trims the name and the SKU", async () => {
-      const res = await createProduct({
+      const res = await postProduct({
         name: "  Basmati rice \t",
         sku: "\n RICE-01  ",
         unit: "kg",
@@ -89,7 +89,7 @@ describe("products", () => {
       const name = "n".repeat(199) + "😀";
       const sku = "S".repeat(63) + "Ä";
 
-      const res = await createProduct({ name, sku, unit: "pcs" });
+      const res = await postProduct({ name, sku, unit: "pcs" });
 
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ name, sku });
@@ -147,7 +147,7 @@ describe("products", () => {
         "SKU must not contain control characters",
       ],
     ])("returns 400 for %s", async (_, fields, error) => {
-      const res = await createProduct({ ...fields, unit: "m" });
+      const res = await postProduct({ ...fields, unit: "m" });
 
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error });
@@ -158,9 +158,28 @@ describe("products", () => {
       ["another letter case", "rice-01"],
       ["surrounding spaces", "  Rice-01 "],
     ])("returns 409 for a SKU that is already used, in %s", async (_, sku) => {
-      await createProduct({ name: "Basmati rice", sku: "RICE-01", unit: "kg" });
+      await postProduct({ name: "Basmati rice", sku: "RICE-01", unit: "kg" });
 
-      const res = await createProduct({ name: "Other rice", sku, unit: "kg" });
+      const res = await postProduct({ name: "Other rice", sku, unit: "kg" });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: "A product with this SKU already exists",
+      });
+    });
+
+    it.each([
+      ["a non-ASCII letter in another letter case", "Ä-1", "ä-1"],
+      ["a Cyrillic letter in another letter case", "Ж-1", "ж-1"],
+      ["a decomposed form of the same letter", "Ä-1", "ä-1"],
+    ])("returns 409 for %s", async (_, first, second) => {
+      await postProduct({ name: "First", sku: first, unit: "pcs" });
+
+      const res = await postProduct({
+        name: "Second",
+        sku: second,
+        unit: "pcs",
+      });
 
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
@@ -169,7 +188,7 @@ describe("products", () => {
     });
 
     it("keeps the SKU in the letter case as typed", async () => {
-      const created = await createProduct({
+      const created = await postProduct({
         name: "Rope",
         sku: "Rope-Blue-10m",
         unit: "m",
@@ -183,7 +202,7 @@ describe("products", () => {
     });
 
     it.each(["pcs", "kg", "l", "m"])("accepts the unit %s", async (unit) => {
-      const res = await createProduct({ name: "Rope", sku: "R-1", unit });
+      const res = await postProduct({ name: "Rope", sku: "R-1", unit });
 
       expect(res.status).toBe(201);
       expect(res.body.unit).toBe(unit);
@@ -196,7 +215,7 @@ describe("products", () => {
       ["an empty unit", ""],
       ["a unit that is not a string", 1],
     ])("returns 400 for %s", async (_, unit) => {
-      const res = await createProduct({ name: "Rope", sku: "R-1", unit });
+      const res = await postProduct({ name: "Rope", sku: "R-1", unit });
 
       expect(res.status).toBe(400);
       expect(res.body).toEqual({
@@ -237,7 +256,7 @@ describe("products", () => {
     });
 
     it("creates nothing for an invalid body", async () => {
-      await createProduct({ name: "Rope", sku: "R-1", unit: "box" });
+      await postProduct({ name: "Rope", sku: "R-1", unit: "box" });
 
       const list = await app().get("/products").set("Cookie", cookie);
 
@@ -254,9 +273,9 @@ describe("products", () => {
     });
 
     it("returns all products sorted by SKU without regard to letter case, each with its stock level", async () => {
-      await createProduct({ name: "Water", sku: "W-10", unit: "l" });
-      await createProduct({ name: "Bolts", sku: "b-20", unit: "pcs" });
-      await createProduct({ name: "Apples", sku: "A-30", unit: "kg" });
+      await postProduct({ name: "Water", sku: "W-10", unit: "l" });
+      await postProduct({ name: "Bolts", sku: "b-20", unit: "pcs" });
+      await postProduct({ name: "Apples", sku: "A-30", unit: "kg" });
 
       const res = await app().get("/products").set("Cookie", cookie);
 
@@ -285,11 +304,23 @@ describe("products", () => {
         },
       ]);
     });
+
+    it("ignores the letter case of non-ASCII letters when it sorts", async () => {
+      await postProduct({ name: "Upper", sku: "É-1", unit: "pcs" });
+      await postProduct({ name: "Lower", sku: "é-0", unit: "pcs" });
+
+      const res = await app().get("/products").set("Cookie", cookie);
+
+      expect(res.body.map((p: { sku: string }) => p.sku)).toEqual([
+        "é-0",
+        "É-1",
+      ]);
+    });
   });
 
   describe("GET /products/:id", () => {
     it("returns the product with its stock level", async () => {
-      const created = await createProduct({
+      const created = await postProduct({
         name: "Basmati rice",
         sku: "RICE-01",
         unit: "kg",

@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.ts";
 import { productUnits, products, type ProductUnit } from "../db/schema.ts";
@@ -53,18 +53,19 @@ function invalid(message: string): ProductError {
 /** Parses `input` with `schema` or throws the first issue as `invalid_input`. */
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
-  if (!result.success) throw invalid(result.error.issues[0]!.message);
-  return result.data;
+  if (result.success) return result.data;
+  const [issue] = result.error.issues;
+  throw invalid(issue?.message ?? "Invalid request body");
 }
 
 /** Length in Unicode code points, so an emoji counts as one character. */
-function length(value: string): number {
+function codePointLength(value: string): number {
   return [...value].length;
 }
 
 function checkName(raw: string): string {
   const name = raw.trim();
-  if (length(name) < 1 || length(name) > NAME_MAX) {
+  if (codePointLength(name) < 1 || codePointLength(name) > NAME_MAX) {
     throw invalid(`Name must have 1 to ${NAME_MAX} characters`);
   }
   return name;
@@ -72,13 +73,21 @@ function checkName(raw: string): string {
 
 function checkSku(raw: string): string {
   const sku = raw.trim();
-  if (length(sku) < 1 || length(sku) > SKU_MAX) {
+  if (codePointLength(sku) < 1 || codePointLength(sku) > SKU_MAX) {
     throw invalid(`SKU must have 1 to ${SKU_MAX} characters`);
   }
   if (/\p{Cc}/u.test(sku)) {
     throw invalid("SKU must not contain control characters");
   }
   return sku;
+}
+
+/**
+ * The key that makes a SKU unique without regard to letter case, for all
+ * letters: NFC, so a letter has one form, then lowercased.
+ */
+function skuKey(sku: string): string {
+  return sku.normalize("NFC").toLowerCase();
 }
 
 /**
@@ -123,17 +132,17 @@ function withStockLevel(row: ProductRow): Product {
  */
 export function createProduct(db: Db, input: unknown): Product {
   const fields = parse(newProductSchema, input);
+  const sku = checkSku(fields.sku);
   const values = {
     name: checkName(fields.name),
-    sku: checkSku(fields.sku),
+    sku,
+    skuKey: skuKey(sku),
     unit: fields.unit,
   };
   const [row] = db
     .insert(products)
     .values(values)
-    // The only unique constraint besides the id is the SKU without regard
-    // to letter case, so a skipped insert means a duplicate SKU.
-    .onConflictDoNothing()
+    .onConflictDoNothing({ target: products.skuKey })
     .returning(productColumns)
     .all();
   if (row === undefined) {
@@ -153,7 +162,7 @@ export function listProducts(db: Db): Product[] {
   return db
     .select(productColumns)
     .from(products)
-    .orderBy(sql`lower(${products.sku})`, products.sku)
+    .orderBy(products.skuKey, products.sku)
     .all()
     .map(withStockLevel);
 }

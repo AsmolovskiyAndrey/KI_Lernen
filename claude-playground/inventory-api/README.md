@@ -191,7 +191,8 @@ Rules for `POST /products` with the body `{ name, sku, unit }`:
 - The name and the SKU are trimmed. The name has 1 to 200 characters. The SKU
   has 1 to 64 characters and no control characters (tab, newline, ...).
 - The SKU is unique without regard to letter case and is stored as typed.
-  Letter case is ignored for `A`–`Z` only: `Ä` and `ä` count as different.
+  Letter case is ignored for all letters, so `RICE-01` and `rice-01`, or
+  `Ä-1` and `ä-1`, are the same SKU.
 - The unit is one of `pcs`, `kg`, `l`, `m`.
 - Other fields are not allowed.
 

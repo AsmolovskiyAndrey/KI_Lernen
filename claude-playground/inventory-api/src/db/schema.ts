@@ -1,11 +1,5 @@
 import { sql } from "drizzle-orm";
-import {
-  check,
-  integer,
-  sqliteTable,
-  text,
-  uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const workers = sqliteTable("workers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -48,14 +42,22 @@ export const products = sqliteTable(
     name: text("name").notNull(),
     /** Trimmed and kept in the letter case as typed. */
     sku: text("sku").notNull(),
+    /**
+     * The SKU in NFC and lowercased, computed in code (see `skuKey` in
+     * src/products/products.ts). Unique, so a SKU is unique without regard to
+     * letter case, for all letters.
+     */
+    skuKey: text("sku_key").notNull().unique(),
     unit: text("unit", { enum: productUnits }).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
   },
   (table) => [
-    /** A SKU is unique without regard to letter case. */
-    uniqueIndex("products_sku_lower_unique").on(sql`lower(${table.sku})`),
-    check("products_unit_check", sql`${table.unit} IN ('pcs', 'kg', 'l', 'm')`),
+    check(
+      "products_unit_check",
+      // The units are fixed literals, so they are safe to inline in the DDL.
+      sql`${table.unit} IN (${sql.raw(productUnits.map((unit) => `'${unit}'`).join(", "))})`,
+    ),
   ],
 );
