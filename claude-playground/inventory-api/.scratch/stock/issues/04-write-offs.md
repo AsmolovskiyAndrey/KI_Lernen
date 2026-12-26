@@ -1,6 +1,6 @@
 # 04: Write-offs that never make the stock level negative
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 03 (receipts and stock levels).
 
