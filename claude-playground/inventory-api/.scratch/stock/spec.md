@@ -1,6 +1,6 @@
 # Stock keeping
 
-Status: ready-for-agent
+Status: archived
 
 ## Problem Statement
 
