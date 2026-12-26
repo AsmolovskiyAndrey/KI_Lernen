@@ -65,7 +65,8 @@ export async function createWorker(db: Db, input: NewWorker): Promise<Worker> {
     .returning(workerColumns)
     .all();
   if (worker === undefined) {
-    if (findByEmail(db, email)?.deactivatedAt != null) {
+    const existing = findByEmail(db, email);
+    if (existing !== undefined && existing.deactivatedAt !== null) {
       throw new WorkerAccountError(
         "deactivated_email",
         `The worker with email ${email} is deactivated. ` +
@@ -110,10 +111,7 @@ export async function verifyCredentials(
   password: string,
 ): Promise<Worker | null> {
   const normalized = normalizeEmail(email);
-  const worker =
-    normalized === null
-      ? undefined
-      : db.select().from(workers).where(eq(workers.email, normalized)).get();
+  const worker = normalized === null ? undefined : findByEmail(db, normalized);
   if (worker === undefined) {
     await verifyPassword(password, await getDummyHash());
     return null;
@@ -192,14 +190,8 @@ export function deactivateWorker(db: Db, email: string): Worker {
         `Worker ${found.email} is already deactivated`,
       );
     }
-    const [worker] = tx
-      .update(workers)
-      .set({ deactivatedAt: new Date() })
-      .where(eq(workers.id, found.id))
-      .returning(workerColumns)
-      .all();
     tx.delete(sessions).where(eq(sessions.workerId, found.id)).run();
-    return worker!;
+    return setDeactivatedAt(tx, found, new Date());
   });
 }
 
@@ -219,17 +211,24 @@ export function reactivateWorker(db: Db, email: string): Worker {
         `Worker ${found.email} is not deactivated`,
       );
     }
-    const [worker] = tx
-      .update(workers)
-      .set({ deactivatedAt: null })
-      .where(eq(workers.id, found.id))
-      .returning(workerColumns)
-      .all();
-    return worker!;
+    return setDeactivatedAt(tx, found, null);
   });
 }
 
 /** The stored worker with this normalized email, password hash included. */
 function findByEmail(db: Pick<Db, "select">, normalized: string) {
   return db.select().from(workers).where(eq(workers.email, normalized)).get();
+}
+
+/** Sets the deactivation time of a found worker; `null` makes them active. */
+function setDeactivatedAt(
+  db: Pick<Db, "update">,
+  worker: Worker,
+  deactivatedAt: Date | null,
+): Worker {
+  db.update(workers)
+    .set({ deactivatedAt })
+    .where(eq(workers.id, worker.id))
+    .run();
+  return { id: worker.id, email: worker.email, name: worker.name };
 }
