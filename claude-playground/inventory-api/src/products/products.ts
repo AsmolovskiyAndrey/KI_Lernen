@@ -326,6 +326,53 @@ export function getProduct(db: Db, rawId: string): Product {
 }
 
 /**
+ * Records a stock movement of `type` for the product with the id from a URL
+ * path segment. `input` is the request body as the client sent it:
+ * `{ quantity, note? }`. The server sets the time; `recordedBy` is the
+ * signed-in worker. A write-off of more than the stock level is refused.
+ */
+function recordStockMovement(
+  db: Db,
+  type: StockMovementType,
+  rawProductId: string,
+  input: unknown,
+  recordedBy: Pick<Worker, "id" | "name">,
+): StockMovement {
+  const productId = parseProductId(rawProductId);
+  const fields = parse(movementSchema, input);
+  const quantity = parseQuantity(fields.quantity);
+  const note = checkNote(fields.note);
+
+  // The stock check and the insert run in one synchronous transaction, so no
+  // other write-off can change the stock level between them (ADR 0005).
+  // `immediate` takes the write lock at BEGIN: a writer in another process
+  // waits for it and then sees the new stock level, instead of failing with
+  // SQLITE_BUSY when it upgrades a read lock.
+  return db.transaction(
+    (tx) => {
+      const product = selectProductsWithStock(
+        tx,
+        eq(products.id, productId),
+      ).get();
+      if (product === undefined) throw productNotFound();
+      checkQuantityForUnit(quantity, product.unit);
+      if (type === "write-off" && quantity > product.stockLevelThousandths) {
+        throw new InsufficientStockError(
+          fromThousandths(product.stockLevelThousandths),
+        );
+      }
+
+      return insertStockMovement(
+        tx,
+        { productId, type, quantity, note },
+        recordedBy,
+      );
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
  * Records a receipt of the product with the id from a URL path segment.
  * `input` is the request body as the client sent it: `{ quantity, note? }`.
  * The server sets the time; `recordedBy` is the signed-in worker.
@@ -336,32 +383,13 @@ export function recordReceipt(
   input: unknown,
   recordedBy: Pick<Worker, "id" | "name">,
 ): StockMovement {
-  const productId = parseProductId(rawProductId);
-  const fields = parse(movementSchema, input);
-  const quantity = parseQuantity(fields.quantity);
-  const note = checkNote(fields.note);
-
-  return db.transaction((tx) => {
-    const product = tx
-      .select({ unit: products.unit })
-      .from(products)
-      .where(eq(products.id, productId))
-      .get();
-    if (product === undefined) throw productNotFound();
-    checkQuantityForUnit(quantity, product.unit);
-
-    return insertStockMovement(
-      tx,
-      { productId, type: "receipt", quantity, note },
-      recordedBy,
-    );
-  });
+  return recordStockMovement(db, "receipt", rawProductId, input, recordedBy);
 }
 
 /**
  * Records a write-off of the product with the id from a URL path segment.
  * `input` is the request body as the client sent it: `{ quantity, note? }`.
- * The server sets the time; `recordedBy` is the signed-in worker.
+ * A write-off of more than the stock level throws `InsufficientStockError`.
  */
 export function recordWriteOff(
   db: Db,
@@ -369,30 +397,5 @@ export function recordWriteOff(
   input: unknown,
   recordedBy: Pick<Worker, "id" | "name">,
 ): StockMovement {
-  const productId = parseProductId(rawProductId);
-  const fields = parse(movementSchema, input);
-  const quantity = parseQuantity(fields.quantity);
-  const note = checkNote(fields.note);
-
-  // The check and the insert run in one synchronous transaction, so no other
-  // write-off can change the stock level between them (ADR 0005).
-  return db.transaction((tx) => {
-    const product = selectProductsWithStock(
-      tx,
-      eq(products.id, productId),
-    ).get();
-    if (product === undefined) throw productNotFound();
-    checkQuantityForUnit(quantity, product.unit);
-    if (quantity > product.stockLevelThousandths) {
-      throw new InsufficientStockError(
-        fromThousandths(product.stockLevelThousandths),
-      );
-    }
-
-    return insertStockMovement(
-      tx,
-      { productId, type: "write-off", quantity, note },
-      recordedBy,
-    );
-  });
+  return recordStockMovement(db, "write-off", rawProductId, input, recordedBy);
 }

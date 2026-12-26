@@ -52,6 +52,23 @@ describe("products", () => {
       .send(body as object);
   }
 
+  function postWriteOff(productId: number | string, body: unknown) {
+    return app()
+      .post(`/products/${productId}/write-offs`)
+      .set("Cookie", cookie)
+      .send(body as object);
+  }
+
+  /** Creates the test product Basmati rice, counted in `kg`, and returns its id. */
+  async function postRice(): Promise<number> {
+    const res = await postProduct({
+      name: "Basmati rice",
+      sku: "RICE-01",
+      unit: "kg",
+    });
+    return res.body.id;
+  }
+
   describe("without a session", () => {
     it.each([
       ["POST", "/products"],
@@ -59,6 +76,7 @@ describe("products", () => {
       ["GET", "/products/1"],
       ["GET", "/products/abc"],
       ["POST", "/products/1/receipts"],
+      ["POST", "/products/1/write-offs"],
     ] as const)("%s %s returns 401", async (method, path) => {
       const req = method === "POST" ? app().post(path) : app().get(path);
 
@@ -477,38 +495,6 @@ describe("products", () => {
         },
       );
 
-      it.each([
-        ["0", 0, "Quantity must be greater than 0 and at most 1000000000"],
-        [
-          "a negative",
-          -1,
-          "Quantity must be greater than 0 and at most 1000000000",
-        ],
-        [
-          "over 1 000 000 000",
-          1_000_000_000.001,
-          "Quantity must be greater than 0 and at most 1000000000",
-        ],
-        [
-          "4 decimal places",
-          1.0005,
-          "Quantity must have at most 3 decimal places",
-        ],
-        ["0.0001", 0.0001, "Quantity must have at most 3 decimal places"],
-        ["a string", "5", "Quantity must be a number"],
-        ["null", null, "Quantity must be a number"],
-      ])(
-        "returns 400 for %s and records nothing",
-        async (_, quantity, error) => {
-          const res = await postReceipt(rope, { quantity });
-
-          expect(res.status).toBe(400);
-          expect(res.body).toEqual({ error });
-          const product = await getProduct(rope);
-          expect(product.body.stockLevel).toBe(0);
-        },
-      );
-
       it("returns 400 for a quantity over 1 000 000 000 sent as JSON text", async () => {
         const res = await app()
           .post(`/products/${rope}/receipts`)
@@ -537,15 +523,6 @@ describe("products", () => {
 
         expect(res.status).toBe(201);
         expect(res.body.quantity).toBe(3);
-      });
-
-      it.each([2.5, 0.001])("returns 400 for %s", async (quantity) => {
-        const res = await postReceipt(bolts, { quantity });
-
-        expect(res.status).toBe(400);
-        expect(res.body).toEqual({
-          error: "Quantity must be a whole number for a product in pcs",
-        });
       });
     });
 
@@ -585,20 +562,6 @@ describe("products", () => {
 
         expect(res.status).toBe(201);
         expect(res.body.note).toBeNull();
-      });
-
-      it.each([
-        [
-          "501 characters",
-          "n".repeat(501),
-          "Note must have at most 500 characters",
-        ],
-        ["a number", 5, "Note must be a string"],
-      ])("returns 400 for a note of %s", async (_, note, error) => {
-        const res = await postReceipt(rope, { quantity: 1, note });
-
-        expect(res.status).toBe(400);
-        expect(res.body).toEqual({ error });
       });
     });
 
@@ -651,23 +614,6 @@ describe("products", () => {
   });
 
   describe("POST /products/:id/write-offs", () => {
-    function postWriteOff(productId: number | string, body: unknown) {
-      return app()
-        .post(`/products/${productId}/write-offs`)
-        .set("Cookie", cookie)
-        .send(body as object);
-    }
-
-    /** Creates Basmati rice, counted in `kg`, and returns its id. */
-    async function postRice(): Promise<number> {
-      const res = await postProduct({
-        name: "Basmati rice",
-        sku: "RICE-01",
-        unit: "kg",
-      });
-      return res.body.id;
-    }
-
     it("records a write-off by the signed-in worker at the server time", async () => {
       const rice = await postRice();
       await postReceipt(rice, { quantity: 10 });
@@ -770,7 +716,7 @@ describe("products", () => {
       });
     });
 
-    it("lets only one of two simultaneous write-offs of the whole stock level succeed", async () => {
+    it("returns 409 for one of two write-offs of the whole stock level sent at once", async () => {
       const rice = await postRice();
       await postReceipt(rice, { quantity: 1 });
 
@@ -782,62 +728,6 @@ describe("products", () => {
       expect(results.map((res) => res.status).sort()).toEqual([201, 409]);
       const product = await getProduct(rice);
       expect(product.body.stockLevel).toBe(0);
-    });
-
-    it.each([
-      [
-        "a quantity of 0",
-        { quantity: 0 },
-        "Quantity must be greater than 0 and at most 1000000000",
-      ],
-      [
-        "a quantity with 4 decimal places",
-        { quantity: 1.0005 },
-        "Quantity must have at most 3 decimal places",
-      ],
-      [
-        "a quantity as a string",
-        { quantity: "5" },
-        "Quantity must be a number",
-      ],
-      ["no quantity", { note: "Sale 0815" }, "Quantity must be a number"],
-      [
-        "a note of 501 characters",
-        { quantity: 1, note: "n".repeat(501) },
-        "Note must have at most 500 characters",
-      ],
-      ["a note as a number", { quantity: 1, note: 5 }, "Note must be a string"],
-      [
-        "an unknown field",
-        { quantity: 1, type: "receipt" },
-        "Unknown field: type",
-      ],
-    ])("returns 400 for %s and records nothing", async (_, body, error) => {
-      const rice = await postRice();
-      await postReceipt(rice, { quantity: 10 });
-
-      const res = await postWriteOff(rice, body);
-
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({ error });
-      const product = await getProduct(rice);
-      expect(product.body.stockLevel).toBe(10);
-    });
-
-    it("returns 400 for a fractional quantity of a product in pcs", async () => {
-      const bolts = await postProduct({
-        name: "Bolts",
-        sku: "B-1",
-        unit: "pcs",
-      });
-      await postReceipt(bolts.body.id, { quantity: 10 });
-
-      const res = await postWriteOff(bolts.body.id, { quantity: 2.5 });
-
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({
-        error: "Quantity must be a whole number for a product in pcs",
-      });
     });
 
     it("trims the note and stores an empty note as null", async () => {
@@ -870,19 +760,76 @@ describe("products", () => {
       });
     });
 
-    it("returns 401 without a session and records nothing", async () => {
+    it("records nothing without a session", async () => {
       const rice = await postRice();
       await postReceipt(rice, { quantity: 10 });
 
-      const res = await app()
-        .post(`/products/${rice}/write-offs`)
-        .send({ quantity: 1 });
+      await app().post(`/products/${rice}/write-offs`).send({ quantity: 1 });
 
-      expect(res.status).toBe(401);
-      expect(res.body).toEqual({ error: "Unauthorized" });
       const product = await getProduct(rice);
       expect(product.body.stockLevel).toBe(10);
     });
+  });
+
+  describe.each([
+    ["receipts", postReceipt],
+    ["write-offs", postWriteOff],
+  ])("POST /products/:id/%s with an invalid body", (_, postMovement) => {
+    const quantityRange =
+      "Quantity must be greater than 0 and at most 1000000000";
+    const decimalPlaces = "Quantity must have at most 3 decimal places";
+    const notANumber = "Quantity must be a number";
+
+    it.each([
+      ["a quantity of 0", { quantity: 0 }, quantityRange],
+      ["a negative quantity", { quantity: -1 }, quantityRange],
+      [
+        "a quantity over 1 000 000 000",
+        { quantity: 1_000_000_000.001 },
+        quantityRange,
+      ],
+      ["a quantity with 4 decimal places", { quantity: 1.0005 }, decimalPlaces],
+      ["a quantity of 0.0001", { quantity: 0.0001 }, decimalPlaces],
+      ["a quantity as a string", { quantity: "5" }, notANumber],
+      ["a null quantity", { quantity: null }, notANumber],
+      ["no quantity", { note: "Sale 0815" }, notANumber],
+      [
+        "a note of 501 characters",
+        { quantity: 1, note: "n".repeat(501) },
+        "Note must have at most 500 characters",
+      ],
+      ["a note as a number", { quantity: 1, note: 5 }, "Note must be a string"],
+      ["an unknown field", { quantity: 1, type: "x" }, "Unknown field: type"],
+    ])("returns 400 for %s and records nothing", async (_, body, error) => {
+      const rice = await postRice();
+      await postReceipt(rice, { quantity: 10 });
+
+      const res = await postMovement(rice, body);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error });
+      const product = await getProduct(rice);
+      expect(product.body.stockLevel).toBe(10);
+    });
+
+    it.each([2.5, 0.001])(
+      "returns 400 for a quantity of %s for a product in pcs",
+      async (quantity) => {
+        const bolts = await postProduct({
+          name: "Bolts",
+          sku: "B-1",
+          unit: "pcs",
+        });
+        await postReceipt(bolts.body.id, { quantity: 10 });
+
+        const res = await postMovement(bolts.body.id, { quantity });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({
+          error: "Quantity must be a whole number for a product in pcs",
+        });
+      },
+    );
   });
 
   describe("GET /products/:id", () => {
