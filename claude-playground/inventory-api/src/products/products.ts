@@ -1,7 +1,15 @@
-import { eq } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.ts";
-import { productUnits, products, type ProductUnit } from "../db/schema.ts";
+import {
+  productUnits,
+  products,
+  stockMovements,
+  type ProductUnit,
+  type StockMovementType,
+} from "../db/schema.ts";
+import type { Worker } from "../workers/worker-accounts.ts";
+import { fromThousandths, toThousandths } from "./quantity.ts";
 
 /** A product as the API shows it. `stockLevel` is in the product's unit. */
 export type Product = {
@@ -10,6 +18,18 @@ export type Product = {
   sku: string;
   unit: ProductUnit;
   stockLevel: number;
+};
+
+/** A stock movement as the API shows it. `quantity` is in the product's unit. */
+export type StockMovement = {
+  id: number;
+  productId: number;
+  type: StockMovementType;
+  quantity: number;
+  note: string | null;
+  /** ISO 8601. */
+  recordedAt: string;
+  recordedBy: { id: number; name: string };
 };
 
 export type ProductErrorCode = "invalid_input" | "not_found" | "duplicate_sku";
@@ -27,6 +47,8 @@ export class ProductError extends Error {
 
 const NAME_MAX = 200;
 const SKU_MAX = 64;
+const NOTE_MAX = 500;
+const QUANTITY_MAX = 1_000_000_000;
 
 const unitSchema = z.enum(productUnits, {
   error: `Unit must be one of ${productUnits.join(", ")}`,
@@ -39,12 +61,24 @@ const productFields = {
   unit: unitSchema,
 };
 
+/** The message for a request body that is not a JSON object or has an unknown field. */
+const bodyShapeError: z.core.$ZodErrorMap = (issue) =>
+  issue.code === "unrecognized_keys"
+    ? `Unknown field: ${issue.keys.join(", ")}`
+    : "Request body must be a JSON object";
+
 const newProductSchema = z.strictObject(productFields, {
-  error: (issue) =>
-    issue.code === "unrecognized_keys"
-      ? `Unknown field: ${issue.keys.join(", ")}`
-      : "Request body must be a JSON object",
+  error: bodyShapeError,
 });
+
+/** The body of a receipt or a write-off, before the content checks. */
+const movementSchema = z.strictObject(
+  {
+    quantity: z.number({ error: "Quantity must be a number" }),
+    note: z.string({ error: "Note must be a string" }).nullish(),
+  },
+  { error: bodyShapeError },
+);
 
 function invalid(message: string): ProductError {
   return new ProductError("invalid_input", message);
@@ -83,6 +117,39 @@ function checkSku(raw: string): string {
 }
 
 /**
+ * Checks a quantity from a request and returns it in thousandths. The unit
+ * is checked separately (`checkQuantityForUnit`), once the product is known.
+ */
+function parseQuantity(quantity: number): number {
+  if (!(quantity > 0 && quantity <= QUANTITY_MAX)) {
+    throw invalid(
+      `Quantity must be greater than 0 and at most ${QUANTITY_MAX}`,
+    );
+  }
+  const thousandths = toThousandths(quantity);
+  if (thousandths === null) {
+    throw invalid("Quantity must have at most 3 decimal places");
+  }
+  return thousandths;
+}
+
+/** A quantity in `pcs` must be whole: nobody records half a piece. */
+function checkQuantityForUnit(thousandths: number, unit: ProductUnit): void {
+  if (unit === "pcs" && !Number.isInteger(fromThousandths(thousandths))) {
+    throw invalid("Quantity must be a whole number for a product in pcs");
+  }
+}
+
+/** Trims a note. An empty or missing note is `null`. */
+function checkNote(raw: string | null | undefined): string | null {
+  const note = raw?.trim() ?? "";
+  if (codePointLength(note) > NOTE_MAX) {
+    throw invalid(`Note must have at most ${NOTE_MAX} characters`);
+  }
+  return note === "" ? null : note;
+}
+
+/**
  * The key that makes a SKU unique without regard to letter case, for all
  * letters: NFC, so a letter has one form, then lowercased.
  */
@@ -116,14 +183,59 @@ const productColumns = {
   unit: products.unit,
 };
 
-type ProductRow = Omit<Product, "stockLevel">;
-
 /**
- * Adds the stock level to a stored product. There are no stock movements
- * yet, so every stock level is 0.
+ * The stock level of a product in thousandths: all its receipts minus all
+ * its write-offs (ADR 0005). Use it only in `selectProductsWithStock`.
  */
-function withStockLevel(row: ProductRow): Product {
-  return { ...row, stockLevel: 0 };
+const stockLevelThousandths = sql<number>`coalesce(sum(
+  case when ${stockMovements.type} = ${"receipt" satisfies StockMovementType}
+    then ${stockMovements.quantity} else -${stockMovements.quantity} end
+), 0)`;
+
+/** Products that match `where` (all without it), each with its stock level. */
+function selectProductsWithStock(db: Db, where?: SQL) {
+  return db
+    .select({ ...productColumns, stockLevelThousandths })
+    .from(products)
+    .leftJoin(stockMovements, eq(stockMovements.productId, products.id))
+    .where(where)
+    .groupBy(products.id);
+}
+
+type ProductWithStockRow = Omit<Product, "stockLevel"> & {
+  stockLevelThousandths: number;
+};
+
+function toProduct({
+  stockLevelThousandths,
+  ...row
+}: ProductWithStockRow): Product {
+  return { ...row, stockLevel: fromThousandths(stockLevelThousandths) };
+}
+
+/** The columns of a stock movement that operations read. */
+const stockMovementColumns = {
+  id: stockMovements.id,
+  productId: stockMovements.productId,
+  type: stockMovements.type,
+  quantity: stockMovements.quantity,
+  note: stockMovements.note,
+  recordedAt: stockMovements.recordedAt,
+};
+
+/** A stored stock movement with the worker who recorded it. */
+type StockMovementRow = Omit<StockMovement, "quantity" | "recordedAt"> & {
+  /** In thousandths. */
+  quantity: number;
+  recordedAt: Date;
+};
+
+function toStockMovement(row: StockMovementRow): StockMovement {
+  return {
+    ...row,
+    quantity: fromThousandths(row.quantity),
+    recordedAt: row.recordedAt.toISOString(),
+  };
 }
 
 /**
@@ -151,7 +263,8 @@ export function createProduct(db: Db, input: unknown): Product {
       "A product with this SKU already exists",
     );
   }
-  return withStockLevel(row);
+  // A new product has no stock movements yet.
+  return { ...row, stockLevel: 0 };
 }
 
 /**
@@ -159,22 +272,60 @@ export function createProduct(db: Db, input: unknown): Product {
  * letter case.
  */
 export function listProducts(db: Db): Product[] {
-  return db
-    .select(productColumns)
-    .from(products)
+  return selectProductsWithStock(db)
     .orderBy(products.skuKey, products.sku)
     .all()
-    .map(withStockLevel);
+    .map(toProduct);
 }
 
 /** The product with the id from a URL path segment, with its stock level. */
 export function getProduct(db: Db, rawId: string): Product {
   const id = parseProductId(rawId);
-  const row = db
-    .select(productColumns)
-    .from(products)
-    .where(eq(products.id, id))
-    .get();
+  const row = selectProductsWithStock(db, eq(products.id, id)).get();
   if (row === undefined) throw productNotFound();
-  return withStockLevel(row);
+  return toProduct(row);
+}
+
+/**
+ * Records a receipt of the product with the id from a URL path segment.
+ * `input` is the request body as the client sent it: `{ quantity, note? }`.
+ * The server sets the time; `recordedBy` is the signed-in worker.
+ */
+export function recordReceipt(
+  db: Db,
+  rawProductId: string,
+  input: unknown,
+  recordedBy: Pick<Worker, "id" | "name">,
+): StockMovement {
+  const productId = parseProductId(rawProductId);
+  const fields = parse(movementSchema, input);
+  const quantity = parseQuantity(fields.quantity);
+  const note = checkNote(fields.note);
+
+  return db.transaction((tx) => {
+    const product = tx
+      .select({ unit: products.unit })
+      .from(products)
+      .where(eq(products.id, productId))
+      .get();
+    if (product === undefined) throw productNotFound();
+    checkQuantityForUnit(quantity, product.unit);
+
+    const row = tx
+      .insert(stockMovements)
+      .values({
+        productId,
+        type: "receipt",
+        quantity,
+        note,
+        workerId: recordedBy.id,
+        recordedAt: new Date(),
+      })
+      .returning(stockMovementColumns)
+      .get();
+    return toStockMovement({
+      ...row,
+      recordedBy: { id: recordedBy.id, name: recordedBy.name },
+    });
+  });
 }

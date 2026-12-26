@@ -2,8 +2,8 @@
 
 Inventory API for a small shop. TypeScript, Express 5, Drizzle ORM and SQLite.
 
-Signed-in workers keep the list of products of the warehouse. Stock movements
-are not built yet, so every product has a stock level of 0.
+Signed-in workers keep the list of products of the warehouse and record
+receipts. Every product shows its current stock level.
 
 ## Requirements
 
@@ -169,14 +169,16 @@ A product is a kind of goods that the warehouse keeps (see `GLOSSARY.md`).
 Every products endpoint needs a session; without one the answer is
 `401 {"error":"Unauthorized"}`.
 
-| Endpoint            | Success                                             |
-| ------------------- | --------------------------------------------------- |
-| `POST /products`    | `201` the new product                               |
-| `GET /products`     | `200` all products, sorted by SKU (any letter case) |
-| `GET /products/:id` | `200` the product                                   |
+| Endpoint                      | Success                                             |
+| ----------------------------- | --------------------------------------------------- |
+| `POST /products`              | `201` the new product                               |
+| `GET /products`               | `200` all products, sorted by SKU (any letter case) |
+| `GET /products/:id`           | `200` the product                                   |
+| `POST /products/:id/receipts` | `201` the new receipt (a stock movement)            |
 
 A product is `{ "id", "name", "sku", "unit", "stockLevel" }`. A new product
-has a stock level of 0.
+has a stock level of 0. The stock level is the sum of all receipts of the
+product (see "Receipts").
 
 ```sh
 curl -i -b cookies.txt -H "Content-Type: application/json" \
@@ -205,6 +207,37 @@ Errors:
 | `409`  | `{"error":"A product with this SKU already exists"}` | Another product has this SKU in any letter case                                                          |
 
 The id in `/products/:id` is a positive integer without leading zeros.
+
+## Receipts
+
+A receipt records that a quantity of a product came into the warehouse. It
+raises the stock level of the product. Stock movements are never changed or
+deleted (ADR 0005).
+
+```sh
+curl -i -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"quantity":2.5,"note":"Invoice 4711"}' \
+  http://localhost:3000/products/1/receipts
+# HTTP/1.1 201 Created
+# {"id":1,"productId":1,"type":"receipt","quantity":2.5,"note":"Invoice 4711",
+#  "recordedAt":"2026-12-26T10:15:00.000Z","recordedBy":{"id":1,"name":"Anna Schmidt"}}
+```
+
+Rules for the body `{ quantity, note? }`:
+
+- The quantity is a JSON number greater than 0 and at most 1 000 000 000,
+  with at most 3 decimal places, in the unit of the product. For a product in
+  `pcs` it must be a whole number.
+- The note is optional and trimmed, at most 500 characters. A missing, empty
+  or `null` note is returned as `null`.
+- The server sets `recordedAt` (ISO 8601) and `recordedBy` (the signed-in
+  worker). Other fields, such as a date, are not allowed.
+
+Quantities are stored in thousandths of the unit, so sums are exact: three
+receipts of 0.1 kg give a stock level of 0.3.
+
+Errors: `400` for an invalid body or id, `404 {"error":"Product not found"}`
+for an unknown product.
 
 ## Configuration
 
@@ -241,7 +274,7 @@ src/db/         Drizzle client and schema
 src/workers/    worker accounts, password rules, email normalization
 src/sessions/   session tokens and their storage
 src/auth/       POST /auth/login
-src/products/   products module and GET/POST /products routes
+src/products/   products and stock module, /products routes
 src/cli/        CLI commands for the server operator
 src/health/     GET /health
 test/           tests

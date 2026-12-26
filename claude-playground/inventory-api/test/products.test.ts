@@ -2,7 +2,9 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
-import { createAnna, loginAsAnna } from "./helpers/auth.ts";
+import { stockMovements } from "../src/db/schema.ts";
+import { createWorker } from "../src/workers/worker-accounts.ts";
+import { createAnna, loginAsAnna, sessionCookie } from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
 describe("products", () => {
@@ -30,12 +32,20 @@ describe("products", () => {
       .send(body as object);
   }
 
+  function postReceipt(productId: number | string, body: unknown) {
+    return app()
+      .post(`/products/${productId}/receipts`)
+      .set("Cookie", cookie)
+      .send(body as object);
+  }
+
   describe("without a session", () => {
     it.each([
       ["POST", "/products"],
       ["GET", "/products"],
       ["GET", "/products/1"],
       ["GET", "/products/abc"],
+      ["POST", "/products/1/receipts"],
     ] as const)("%s %s returns 401", async (method, path) => {
       const req = method === "POST" ? app().post(path) : app().get(path);
 
@@ -315,6 +325,321 @@ describe("products", () => {
         "é-0",
         "É-1",
       ]);
+    });
+  });
+
+  describe("POST /products/:id/receipts", () => {
+    it("records a receipt by the signed-in worker at the server time", async () => {
+      const product = await postProduct({
+        name: "Basmati rice",
+        sku: "RICE-01",
+        unit: "kg",
+      });
+      const before = Date.now();
+
+      const res = await postReceipt(product.body.id, {
+        quantity: 2.5,
+        note: "Invoice 4711",
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({
+        id: expect.any(Number),
+        productId: product.body.id,
+        type: "receipt",
+        quantity: 2.5,
+        note: "Invoice 4711",
+        recordedAt: expect.any(String),
+        recordedBy: { id: expect.any(Number), name: "Anna Schmidt" },
+      });
+      const recordedAt = Date.parse(res.body.recordedAt);
+      expect(new Date(recordedAt).toISOString()).toBe(res.body.recordedAt);
+      expect(recordedAt).toBeGreaterThanOrEqual(before);
+      expect(recordedAt).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("raises the stock level in GET /products/:id and GET /products", async () => {
+      const rice = await postProduct({
+        name: "Basmati rice",
+        sku: "RICE-01",
+        unit: "kg",
+      });
+      await postProduct({ name: "Bolts", sku: "B-20", unit: "pcs" });
+
+      await postReceipt(rice.body.id, { quantity: 2.5 });
+      await postReceipt(rice.body.id, { quantity: 10 });
+
+      const one = await app()
+        .get(`/products/${rice.body.id}`)
+        .set("Cookie", cookie);
+      const list = await app().get("/products").set("Cookie", cookie);
+
+      expect(one.body.stockLevel).toBe(12.5);
+      expect(
+        list.body.map((p: { sku: string; stockLevel: number }) => [
+          p.sku,
+          p.stockLevel,
+        ]),
+      ).toEqual([
+        ["B-20", 0],
+        ["RICE-01", 12.5],
+      ]);
+    });
+
+    it("sums three receipts of 0.1 kg to exactly 0.3", async () => {
+      const rice = await postProduct({
+        name: "Basmati rice",
+        sku: "RICE-01",
+        unit: "kg",
+      });
+
+      for (let i = 0; i < 3; i++) {
+        await postReceipt(rice.body.id, { quantity: 0.1 });
+      }
+
+      const res = await app()
+        .get(`/products/${rice.body.id}`)
+        .set("Cookie", cookie);
+      expect(res.body.stockLevel).toBe(0.3);
+    });
+
+    it("stores quantities as integers in thousandths", async () => {
+      const rice = await postProduct({
+        name: "Basmati rice",
+        sku: "RICE-01",
+        unit: "kg",
+      });
+
+      await postReceipt(rice.body.id, { quantity: 2.5 });
+      await postReceipt(rice.body.id, { quantity: 0.001 });
+      await postReceipt(rice.body.id, { quantity: 1_000_000_000 });
+
+      const stored = db
+        .select({ quantity: stockMovements.quantity })
+        .from(stockMovements)
+        .orderBy(stockMovements.id)
+        .all();
+      expect(stored).toEqual([
+        { quantity: 2500 },
+        { quantity: 1 },
+        { quantity: 1_000_000_000_000 },
+      ]);
+    });
+
+    it("records the worker of the session, not another worker", async () => {
+      const rice = await postProduct({
+        name: "Basmati rice",
+        sku: "RICE-01",
+        unit: "kg",
+      });
+      const ben = await createWorker(db, {
+        email: "ben@example.com",
+        name: "Ben Meyer",
+        password: "another long password",
+      });
+      const login = await app()
+        .post("/auth/login")
+        .send({ email: "ben@example.com", password: "another long password" });
+
+      const res = await app()
+        .post(`/products/${rice.body.id}/receipts`)
+        .set("Cookie", `session=${sessionCookie(login).value}`)
+        .send({ quantity: 1 });
+
+      expect(res.status).toBe(201);
+      expect(res.body.recordedBy).toEqual({ id: ben.id, name: "Ben Meyer" });
+    });
+
+    describe("quantity", () => {
+      let rope: number;
+
+      beforeEach(async () => {
+        const res = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+        rope = res.body.id;
+      });
+
+      it.each([0.001, 0.5, 1.25, 7, 1_000_000_000])(
+        "accepts %s",
+        async (quantity) => {
+          const res = await postReceipt(rope, { quantity });
+
+          expect(res.status).toBe(201);
+          expect(res.body.quantity).toBe(quantity);
+        },
+      );
+
+      it.each([
+        ["0", 0, "Quantity must be greater than 0 and at most 1000000000"],
+        [
+          "a negative",
+          -1,
+          "Quantity must be greater than 0 and at most 1000000000",
+        ],
+        [
+          "over 1 000 000 000",
+          1_000_000_000.001,
+          "Quantity must be greater than 0 and at most 1000000000",
+        ],
+        [
+          "4 decimal places",
+          1.0005,
+          "Quantity must have at most 3 decimal places",
+        ],
+        ["0.0001", 0.0001, "Quantity must have at most 3 decimal places"],
+        ["a string", "5", "Quantity must be a number"],
+        ["null", null, "Quantity must be a number"],
+      ])(
+        "returns 400 for %s and records nothing",
+        async (_, quantity, error) => {
+          const res = await postReceipt(rope, { quantity });
+
+          expect(res.status).toBe(400);
+          expect(res.body).toEqual({ error });
+          const product = await app()
+            .get(`/products/${rope}`)
+            .set("Cookie", cookie);
+          expect(product.body.stockLevel).toBe(0);
+        },
+      );
+
+      it("returns 400 for a quantity over 1 000 000 000 sent as JSON text", async () => {
+        const res = await app()
+          .post(`/products/${rope}/receipts`)
+          .set("Cookie", cookie)
+          .set("Content-Type", "application/json")
+          .send('{"quantity":1e10}');
+
+        expect(res.status).toBe(400);
+      });
+    });
+
+    describe("quantity for a product in pcs", () => {
+      let bolts: number;
+
+      beforeEach(async () => {
+        const res = await postProduct({
+          name: "Bolts",
+          sku: "B-1",
+          unit: "pcs",
+        });
+        bolts = res.body.id;
+      });
+
+      it("accepts a whole number", async () => {
+        const res = await postReceipt(bolts, { quantity: 3 });
+
+        expect(res.status).toBe(201);
+        expect(res.body.quantity).toBe(3);
+      });
+
+      it.each([2.5, 0.001])("returns 400 for %s", async (quantity) => {
+        const res = await postReceipt(bolts, { quantity });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({
+          error: "Quantity must be a whole number for a product in pcs",
+        });
+      });
+    });
+
+    describe("note", () => {
+      let rope: number;
+
+      beforeEach(async () => {
+        const res = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+        rope = res.body.id;
+      });
+
+      it("trims the note", async () => {
+        const res = await postReceipt(rope, {
+          quantity: 1,
+          note: "  Invoice 4711 \n",
+        });
+
+        expect(res.body.note).toBe("Invoice 4711");
+      });
+
+      it("accepts a note of 500 characters", async () => {
+        const note = "n".repeat(499) + "😀";
+
+        const res = await postReceipt(rope, { quantity: 1, note });
+
+        expect(res.status).toBe(201);
+        expect(res.body.note).toBe(note);
+      });
+
+      it.each([
+        ["a missing note", {}],
+        ["an empty note", { note: "" }],
+        ["a note of only spaces", { note: "  \t " }],
+        ["a null note", { note: null }],
+      ])("returns null for %s", async (_, fields) => {
+        const res = await postReceipt(rope, { quantity: 1, ...fields });
+
+        expect(res.status).toBe(201);
+        expect(res.body.note).toBeNull();
+      });
+
+      it.each([
+        [
+          "501 characters",
+          "n".repeat(501),
+          "Note must have at most 500 characters",
+        ],
+        ["a number", 5, "Note must be a string"],
+      ])("returns 400 for a note of %s", async (_, note, error) => {
+        const res = await postReceipt(rope, { quantity: 1, note });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error });
+      });
+    });
+
+    it.each([
+      ["a date", { quantity: 1, recordedAt: "2020-01-01T00:00:00.000Z" }],
+      ["a type", { quantity: 1, type: "write-off" }],
+      ["a worker", { quantity: 1, recordedBy: 2 }],
+      ["no quantity", { note: "Invoice 4711" }],
+      ["an array", [{ quantity: 1 }]],
+      ["null", null],
+    ])("returns 400 for a body with %s", async (_, body) => {
+      const rope = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+
+      const res = await app()
+        .post(`/products/${rope.body.id}/receipts`)
+        .set("Cookie", cookie)
+        .set("Content-Type", "application/json")
+        .send(JSON.stringify(body));
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.any(String) });
+    });
+
+    it("names the unknown field", async () => {
+      const rope = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+
+      const res = await postReceipt(rope.body.id, {
+        quantity: 1,
+        recordedAt: "2020-01-01T00:00:00.000Z",
+      });
+
+      expect(res.body).toEqual({ error: "Unknown field: recordedAt" });
+    });
+
+    it("returns 404 for an unknown product", async () => {
+      const res = await postReceipt(999, { quantity: 1 });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found" });
+    });
+
+    it("returns 400 for an invalid product id", async () => {
+      const res = await postReceipt("abc", { quantity: 1 });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Product id must be a positive integer",
+      });
     });
   });
 

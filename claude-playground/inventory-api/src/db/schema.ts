@@ -1,5 +1,20 @@
-import { sql } from "drizzle-orm";
-import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sql, type SQL } from "drizzle-orm";
+import {
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  type AnySQLiteColumn,
+} from "drizzle-orm/sqlite-core";
+
+/**
+ * A CHECK expression: `column` is one of `values`. Only for the fixed
+ * literal lists of this file: they are inlined in the DDL.
+ */
+function isOneOf(column: AnySQLiteColumn, values: readonly string[]): SQL {
+  return sql`${column} IN (${sql.raw(values.map((value) => `'${value}'`).join(", "))})`;
+}
 
 export const workers = sqliteTable("workers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -53,11 +68,42 @@ export const products = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date()),
   },
+  (table) => [check("products_unit_check", isOneOf(table.unit, productUnits))],
+);
+
+/** The types of a stock movement (see GLOSSARY.md, "Stock movement"). */
+export const stockMovementTypes = ["receipt", "write-off"] as const;
+export type StockMovementType = (typeof stockMovementTypes)[number];
+
+/**
+ * Stock movements (ADR 0005). A row is never changed or deleted. The
+ * references to the product and the worker do not cascade, so neither can be
+ * deleted while it has movements.
+ */
+export const stockMovements = sqliteTable(
+  "stock_movements",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id),
+    type: text("type", { enum: stockMovementTypes }).notNull(),
+    /** In thousandths of the product's unit: 2.5 kg is stored as 2500. */
+    quantity: integer("quantity").notNull(),
+    /** Trimmed, 1 to 500 characters, or `null` for no note. */
+    note: text("note"),
+    workerId: integer("worker_id")
+      .notNull()
+      .references(() => workers.id),
+    /** Set by the server; clients cannot choose it. */
+    recordedAt: integer("recorded_at", { mode: "timestamp_ms" }).notNull(),
+  },
   (table) => [
     check(
-      "products_unit_check",
-      // The units are fixed literals, so they are safe to inline in the DDL.
-      sql`${table.unit} IN (${sql.raw(productUnits.map((unit) => `'${unit}'`).join(", "))})`,
+      "stock_movements_type_check",
+      isOneOf(table.type, stockMovementTypes),
     ),
+    check("stock_movements_quantity_check", sql`${table.quantity} > 0`),
+    index("stock_movements_product_id_idx").on(table.productId),
   ],
 );

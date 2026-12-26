@@ -1,10 +1,12 @@
 import { Router, type ErrorRequestHandler } from "express";
+import { currentWorker } from "../auth/require-auth.ts";
 import type { Db } from "../db/client.ts";
 import {
   createProduct,
   getProduct,
   listProducts,
   ProductError,
+  recordReceipt,
   type ProductErrorCode,
 } from "./products.ts";
 
@@ -40,6 +42,16 @@ export function productsRouter(db: Db): Router {
 
   router.get("/products/:id", (req, res) => {
     res.status(200).json(getProduct(db, req.params.id));
+  });
+
+  router.post("/products/:id/receipts", (req, res) => {
+    const movement = recordReceipt(
+      db,
+      req.params.id,
+      req.body,
+      currentWorker(res),
+    );
+    res.status(201).json(movement);
   });
 
   router.use(productErrorHandler);
