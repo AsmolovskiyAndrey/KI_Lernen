@@ -1,6 +1,6 @@
 # 02: Create and view products
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** None (can start immediately).
 
