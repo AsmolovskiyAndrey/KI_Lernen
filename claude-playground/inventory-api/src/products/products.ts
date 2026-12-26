@@ -188,12 +188,25 @@ function skuKey(sku: string): string {
  * be stored cannot belong to a product, so it is `not_found`.
  */
 function parseProductId(raw: string): number {
-  if (!/^[1-9][0-9]*$/.test(raw)) {
+  const id = parseCanonicalPositiveInteger(raw);
+  if (id === "not_canonical") {
     throw invalid("Product id must be a positive integer");
   }
-  const id = Number(raw);
-  if (!Number.isSafeInteger(id)) throw productNotFound();
+  if (id === "unsafe") throw productNotFound();
   return id;
+}
+
+/**
+ * Parses a positive integer in canonical form (digits, no leading zero).
+ * `unsafe` is a canonical integer too large to be an exact JS number, so it
+ * cannot be a stored id.
+ */
+function parseCanonicalPositiveInteger(
+  raw: string,
+): number | "not_canonical" | "unsafe" {
+  if (!/^[1-9][0-9]*$/.test(raw)) return "not_canonical";
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : "unsafe";
 }
 
 function productNotFound(): ProductError {
@@ -264,6 +277,16 @@ type ProductWithStockRow = Omit<Product, "stockLevel"> & {
   stockLevelThousandths: number;
 };
 
+/** Throws `not_found` unless a product with `id` exists. */
+function assertProductExists(db: Db | Tx, id: number): void {
+  const product = db
+    .select({ id: products.id })
+    .from(products)
+    .where(eq(products.id, id))
+    .get();
+  if (product === undefined) throw productNotFound();
+}
+
 /** The product with `id` and its stock level in thousandths, or `not_found`. */
 function findProduct(tx: Tx, id: number): ProductWithStockRow {
   const product = selectProductsWithStock(tx, eq(products.id, id)).get();
@@ -301,6 +324,9 @@ const stockMovementColumns = {
   note: stockMovements.note,
   recordedAt: stockMovements.recordedAt,
 };
+
+/** The columns of the worker who recorded a stock movement, as `recordedBy`. */
+const recordedByColumns = { id: workers.id, name: workers.name };
 
 /** A stored stock movement with the worker who recorded it. */
 type StockMovementRow = Omit<StockMovement, "quantity" | "recordedAt"> & {
@@ -522,17 +548,20 @@ export function recordWriteOff(
 const HISTORY_LIMIT_DEFAULT = 50;
 const HISTORY_LIMIT_MAX = 200;
 const historyLimitError = `limit must be an integer from 1 to ${HISTORY_LIMIT_MAX}`;
+const historyBeforeError = "before must be a movement id";
 
 /**
- * A query parameter that holds a positive integer in canonical form (digits,
- * no leading zero), as a number. A repeated parameter is an array: invalid.
+ * A query parameter that holds a positive safe integer in canonical form
+ * (see `parseCanonicalPositiveInteger`), as a number. A repeated parameter
+ * is an array: invalid.
  */
 function positiveIntegerParam(message: string) {
   return z
     .string({ error: message })
-    .regex(/^[1-9][0-9]*$/, { error: message })
-    .transform(Number)
-    .refine(Number.isSafeInteger, { error: message });
+    .refine((raw) => typeof parseCanonicalPositiveInteger(raw) === "number", {
+      error: message,
+    })
+    .transform(Number);
 }
 
 /** The query of `GET /products/:id/movements`. */
@@ -543,7 +572,7 @@ const movementHistoryQuerySchema = z.strictObject(
         error: historyLimitError,
       })
       .default(HISTORY_LIMIT_DEFAULT),
-    before: positiveIntegerParam("before must be a movement id").optional(),
+    before: positiveIntegerParam(historyBeforeError).optional(),
   },
   {
     error: (issue) =>
@@ -571,21 +600,13 @@ export function listStockMovements(
 ): MovementHistoryPage {
   const productId = parseProductId(rawProductId);
   const { limit, before } = parse(movementHistoryQuerySchema, query);
-  const product = db
-    .select({ id: products.id })
-    .from(products)
-    .where(eq(products.id, productId))
-    .get();
-  if (product === undefined) throw productNotFound();
+  assertProductExists(db, productId);
 
   // Ids grow with time and never tie, unlike `recordedAt`, so the id orders
   // the history and marks a page boundary. One row more than `limit` tells
   // whether older movements exist.
   const rows = db
-    .select({
-      ...stockMovementColumns,
-      recordedBy: { id: workers.id, name: workers.name },
-    })
+    .select({ ...stockMovementColumns, recordedBy: recordedByColumns })
     .from(stockMovements)
     .innerJoin(workers, eq(workers.id, stockMovements.workerId))
     .where(

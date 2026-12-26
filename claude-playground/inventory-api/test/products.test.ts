@@ -48,11 +48,29 @@ describe("products", () => {
     return postProduct({ name: "Rope", sku: "R-1", unit: "m" });
   }
 
-  function postReceipt(productId: number | string, body: unknown) {
+  /** `asCookie` is the session to record with; by default Anna's. */
+  function postReceipt(
+    productId: number | string,
+    body: unknown,
+    asCookie = cookie,
+  ) {
     return app()
       .post(`/products/${productId}/receipts`)
-      .set("Cookie", cookie)
+      .set("Cookie", asCookie)
       .send(body as object);
+  }
+
+  /** Records `count` receipts of 1, 2, 3, ... and returns their ids, oldest first. */
+  async function postReceipts(
+    productId: number,
+    count: number,
+  ): Promise<number[]> {
+    const ids: number[] = [];
+    for (let quantity = 1; quantity <= count; quantity += 1) {
+      const res = await postReceipt(productId, { quantity });
+      ids.push(res.body.id);
+    }
+    return ids;
   }
 
   function postWriteOff(productId: number | string, body: unknown) {
@@ -989,10 +1007,7 @@ describe("products", () => {
         "ben@example.com",
         "another long password",
       );
-      await app()
-        .post(`/products/${riceId}/receipts`)
-        .set("Cookie", benCookie)
-        .send({ quantity: 1 });
+      await postReceipt(riceId, { quantity: 1 }, benCookie);
       deactivateWorker(db, "ben@example.com");
 
       const res = await getMovements(riceId);
@@ -1004,19 +1019,6 @@ describe("products", () => {
     });
 
     describe("pages", () => {
-      /** Records `count` receipts of 1, 2, 3, ... kg and returns their ids, oldest first. */
-      async function postReceipts(
-        productId: number,
-        count: number,
-      ): Promise<number[]> {
-        const ids: number[] = [];
-        for (let quantity = 1; quantity <= count; quantity += 1) {
-          const res = await postReceipt(productId, { quantity });
-          ids.push(res.body.id);
-        }
-        return ids;
-      }
-
       function idsOf(res: request.Response): number[] {
         return res.body.movements.map(
           (movement: { id: number }) => movement.id,
@@ -1063,6 +1065,16 @@ describe("products", () => {
 
         expect(idsOf(res)).toEqual([ids[1], ids[0]]);
         expect(res.body.nextBefore).toBeNull();
+      });
+
+      it("returns an empty page for `before` the oldest movement", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 2);
+
+        const res = await getMovements(riceId, `before=${ids[0]}`);
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ movements: [], nextBefore: null });
       });
 
       it("returns every movement exactly once when walking all pages", async () => {
