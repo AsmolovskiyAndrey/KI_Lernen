@@ -112,7 +112,7 @@ All terms are defined in `GLOSSARY.md`.
   - The unit is one of `pcs`, `kg`, `l`, `m`.
 - New table `stock_movements`: id, product id, type (`receipt` or `write-off`), quantity in thousandths (positive integer), optional note, worker id, recorded time.
   - The product and worker references do not cascade. A product with movements and a worker with movements cannot be deleted at database level either.
-- One new Drizzle migration for these changes. Migrations still run as a separate step (ADR 0001).
+- One Drizzle migration per schema change: `0002` (worker deactivation), `0003` (products), `0004` (stock movements). Migrations still run as a separate step (ADR 0001).
 
 ### Modules
 
@@ -145,20 +145,24 @@ All errors have the body `{ "error": "<message>" }`, as in the existing endpoint
 | `GET /products/:id/movements`   | `200` page of stock movements         |
 
 - Product: `{ id, name, sku, unit, stockLevel }`. `stockLevel` is a JSON number.
-- `POST /products` body: `{ name, sku, unit }`. `PATCH /products/:id` body: any subset of these fields.
-- Movement request body: `{ quantity, note? }`.
+- `POST /products` body: `{ name, sku, unit }`. `PATCH /products/:id` body: any non-empty subset of these fields. An empty body → `400`.
+- SKU uniqueness and the list order use the SKU in NFC, lowercased for all letters (not only ASCII).
+- Movement request body: `{ quantity, note? }`. `note: null` is accepted as no note.
 - Stock movement: `{ id, productId, type, quantity, note, recordedAt, recordedBy: { id, name } }`.
   `type` is `receipt` or `write-off`. `note` is `null` when absent. `recordedAt` is an ISO 8601 string.
-- History: `GET /products/:id/movements?limit=50&before=<movementId>`. Newest first.
+- History: `GET /products/:id/movements?limit=50&before=<movementId>`. Ordered by movement id, newest first.
   `limit` is 1 to 200, default 50. The response is `{ movements, nextBefore }`;
   `nextBefore` is the id to pass as `before` for older movements, or `null` when there are none.
+- `before` is a position, not a reference. Any movement id is accepted, also one of another product or one that does not exist.
+  The page holds this product's movements with a smaller id.
 
 Validation and status codes:
 
 - Name: 1 to 200 characters after trimming. SKU: 1 to 64 characters after trimming, no control characters. Note: up to 500 characters after trimming; an empty note is stored as no note.
 - Quantity: a JSON number greater than 0 and at most 1 000 000 000, with at most 3 decimal places; a whole number for `pcs`.
-- Invalid body, query or id → `400`. A body with an unknown field is invalid.
-- Unknown product → `404 {"error":"Product not found"}`.
+- Invalid body, query or id → `400`. A body with an unknown field is invalid. An unknown query parameter is invalid.
+- An id is a positive integer in canonical form: digits only, no leading zeros. Any other id → `400`.
+- Unknown product → `404 {"error":"Product not found"}`. A canonical id beyond the safe-integer range is an unknown product.
 - SKU already used by another product → `409`.
 - Unit change or delete of a product with stock movements → `409`.
 - Write-off of more than the stock level → `409 { "error": "Insufficient stock", "stockLevel": <number> }`.
