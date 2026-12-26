@@ -27,12 +27,21 @@ export function sessionCookie(res: request.Response) {
 }
 
 /**
- * Logs Anna in through `createApp` and returns the `Cookie` header value
- * for her new session, for example `session=abc...`.
+ * Logs a worker in through `createApp` and returns the `Cookie` header
+ * value for the new session, for example `session=abc...`.
  */
-export async function loginAsAnna(db: Db): Promise<string> {
+export async function loginAs(
+  db: Db,
+  email: string,
+  password: string,
+): Promise<string> {
   const res = await request(createApp(db, { cookieSecure: true }))
     .post("/auth/login")
-    .send({ email: "anna@example.com", password: annaPassword });
+    .send({ email, password });
   return `session=${sessionCookie(res).value}`;
+}
+
+/** Logs Anna in; see `loginAs`. */
+export function loginAsAnna(db: Db): Promise<string> {
+  return loginAs(db, "anna@example.com", annaPassword);
 }

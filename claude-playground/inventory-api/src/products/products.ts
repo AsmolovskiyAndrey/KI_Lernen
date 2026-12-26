@@ -184,16 +184,14 @@ const productColumns = {
 };
 
 /**
- * The stock level of a product in thousandths: all its receipts minus all
- * its write-offs (ADR 0005). Use it only in `selectProductsWithStock`.
+ * Products that match `where` (all without it), each with its stock level
+ * in thousandths: all its receipts minus all its write-offs (ADR 0005).
  */
-const stockLevelThousandths = sql<number>`coalesce(sum(
-  case when ${stockMovements.type} = ${"receipt" satisfies StockMovementType}
-    then ${stockMovements.quantity} else -${stockMovements.quantity} end
-), 0)`;
-
-/** Products that match `where` (all without it), each with its stock level. */
 function selectProductsWithStock(db: Db, where?: SQL) {
+  const stockLevelThousandths = sql<number>`coalesce(sum(
+    case when ${stockMovements.type} = ${"receipt" satisfies StockMovementType}
+      then ${stockMovements.quantity} else -${stockMovements.quantity} end
+  ), 0)`;
   return db
     .select({ ...productColumns, stockLevelThousandths })
     .from(products)

@@ -4,7 +4,7 @@ import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
 import { stockMovements } from "../src/db/schema.ts";
 import { createWorker } from "../src/workers/worker-accounts.ts";
-import { createAnna, loginAsAnna, sessionCookie } from "./helpers/auth.ts";
+import { createAnna, loginAs, loginAsAnna } from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
 describe("products", () => {
@@ -30,6 +30,19 @@ describe("products", () => {
       .post("/products")
       .set("Cookie", cookie)
       .send(body as object);
+  }
+
+  function getProduct(productId: number | string) {
+    return app().get(`/products/${productId}`).set("Cookie", cookie);
+  }
+
+  function getProducts() {
+    return app().get("/products").set("Cookie", cookie);
+  }
+
+  /** Creates the test product Rope, counted in `m`. */
+  function postRope() {
+    return postProduct({ name: "Rope", sku: "R-1", unit: "m" });
   }
 
   function postReceipt(productId: number | string, body: unknown) {
@@ -60,7 +73,7 @@ describe("products", () => {
         .post("/products")
         .send({ name: "Rope", sku: "R-1", unit: "m" });
 
-      const list = await app().get("/products").set("Cookie", cookie);
+      const list = await getProducts();
 
       expect(list.body).toEqual([]);
     });
@@ -204,9 +217,7 @@ describe("products", () => {
         unit: "m",
       });
 
-      const res = await app()
-        .get(`/products/${created.body.id}`)
-        .set("Cookie", cookie);
+      const res = await getProduct(created.body.id);
 
       expect(res.body.sku).toBe("Rope-Blue-10m");
     });
@@ -268,7 +279,7 @@ describe("products", () => {
     it("creates nothing for an invalid body", async () => {
       await postProduct({ name: "Rope", sku: "R-1", unit: "box" });
 
-      const list = await app().get("/products").set("Cookie", cookie);
+      const list = await getProducts();
 
       expect(list.body).toEqual([]);
     });
@@ -276,7 +287,7 @@ describe("products", () => {
 
   describe("GET /products", () => {
     it("returns an empty list when there are no products", async () => {
-      const res = await app().get("/products").set("Cookie", cookie);
+      const res = await getProducts();
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual([]);
@@ -287,7 +298,7 @@ describe("products", () => {
       await postProduct({ name: "Bolts", sku: "b-20", unit: "pcs" });
       await postProduct({ name: "Apples", sku: "A-30", unit: "kg" });
 
-      const res = await app().get("/products").set("Cookie", cookie);
+      const res = await getProducts();
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual([
@@ -319,7 +330,7 @@ describe("products", () => {
       await postProduct({ name: "Upper", sku: "É-1", unit: "pcs" });
       await postProduct({ name: "Lower", sku: "é-0", unit: "pcs" });
 
-      const res = await app().get("/products").set("Cookie", cookie);
+      const res = await getProducts();
 
       expect(res.body.map((p: { sku: string }) => p.sku)).toEqual([
         "é-0",
@@ -369,10 +380,8 @@ describe("products", () => {
       await postReceipt(rice.body.id, { quantity: 2.5 });
       await postReceipt(rice.body.id, { quantity: 10 });
 
-      const one = await app()
-        .get(`/products/${rice.body.id}`)
-        .set("Cookie", cookie);
-      const list = await app().get("/products").set("Cookie", cookie);
+      const one = await getProduct(rice.body.id);
+      const list = await getProducts();
 
       expect(one.body.stockLevel).toBe(12.5);
       expect(
@@ -397,9 +406,7 @@ describe("products", () => {
         await postReceipt(rice.body.id, { quantity: 0.1 });
       }
 
-      const res = await app()
-        .get(`/products/${rice.body.id}`)
-        .set("Cookie", cookie);
+      const res = await getProduct(rice.body.id);
       expect(res.body.stockLevel).toBe(0.3);
     });
 
@@ -437,13 +444,15 @@ describe("products", () => {
         name: "Ben Meyer",
         password: "another long password",
       });
-      const login = await app()
-        .post("/auth/login")
-        .send({ email: "ben@example.com", password: "another long password" });
+      const benCookie = await loginAs(
+        db,
+        "ben@example.com",
+        "another long password",
+      );
 
       const res = await app()
         .post(`/products/${rice.body.id}/receipts`)
-        .set("Cookie", `session=${sessionCookie(login).value}`)
+        .set("Cookie", benCookie)
         .send({ quantity: 1 });
 
       expect(res.status).toBe(201);
@@ -454,7 +463,7 @@ describe("products", () => {
       let rope: number;
 
       beforeEach(async () => {
-        const res = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+        const res = await postRope();
         rope = res.body.id;
       });
 
@@ -495,9 +504,7 @@ describe("products", () => {
 
           expect(res.status).toBe(400);
           expect(res.body).toEqual({ error });
-          const product = await app()
-            .get(`/products/${rope}`)
-            .set("Cookie", cookie);
+          const product = await getProduct(rope);
           expect(product.body.stockLevel).toBe(0);
         },
       );
@@ -546,7 +553,7 @@ describe("products", () => {
       let rope: number;
 
       beforeEach(async () => {
-        const res = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+        const res = await postRope();
         rope = res.body.id;
       });
 
@@ -603,7 +610,7 @@ describe("products", () => {
       ["an array", [{ quantity: 1 }]],
       ["null", null],
     ])("returns 400 for a body with %s", async (_, body) => {
-      const rope = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+      const rope = await postRope();
 
       const res = await app()
         .post(`/products/${rope.body.id}/receipts`)
@@ -616,7 +623,7 @@ describe("products", () => {
     });
 
     it("names the unknown field", async () => {
-      const rope = await postProduct({ name: "Rope", sku: "R-1", unit: "m" });
+      const rope = await postRope();
 
       const res = await postReceipt(rope.body.id, {
         quantity: 1,
@@ -651,9 +658,7 @@ describe("products", () => {
         unit: "kg",
       });
 
-      const res = await app()
-        .get(`/products/${created.body.id}`)
-        .set("Cookie", cookie);
+      const res = await getProduct(created.body.id);
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
@@ -668,7 +673,7 @@ describe("products", () => {
     it.each(["999", "9007199254740993"])(
       "returns 404 for the unknown id %s",
       async (id) => {
-        const res = await app().get(`/products/${id}`).set("Cookie", cookie);
+        const res = await getProduct(id);
 
         expect(res.status).toBe(404);
         expect(res.body).toEqual({ error: "Product not found" });
@@ -678,7 +683,7 @@ describe("products", () => {
     it.each(["0", "-1", "1.5", "abc", "1e3", "01", "%201", "0x10"])(
       "returns 400 for the id %s",
       async (id) => {
-        const res = await app().get(`/products/${id}`).set("Cookie", cookie);
+        const res = await getProduct(id);
 
         expect(res.status).toBe(400);
         expect(res.body).toEqual({
