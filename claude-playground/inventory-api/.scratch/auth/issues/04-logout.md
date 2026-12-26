@@ -6,7 +6,7 @@ See the spec (`.scratch/auth/spec.md`) and ADR 0003.
 
 **Blocked by:** 03 (Protect all routes by default and show the current worker)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `POST /auth/logout` with a valid session returns `204`.
 - [ ] The response clears the `session` cookie (same `Path`, `HttpOnly`, `SameSite=Strict`, and `Secure` as on login).
