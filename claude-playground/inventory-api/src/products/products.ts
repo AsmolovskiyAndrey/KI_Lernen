@@ -33,6 +33,9 @@ export type StockMovement = {
   recordedBy: { id: number; name: string };
 };
 
+/** The worker who records a stock movement. */
+type Recorder = Pick<Worker, "id" | "name">;
+
 export type ProductErrorCode =
   | "invalid_input"
   | "not_found"
@@ -79,11 +82,25 @@ const productFields = {
   unit: unitSchema,
 };
 
+/**
+ * An error map for a strict object: an unknown key gets `${unknownPrefix}:`
+ * and the keys, any other issue gets `otherMessage`.
+ */
+function strictObjectError(
+  unknownPrefix: string,
+  otherMessage: string,
+): z.core.$ZodErrorMap {
+  return (issue) =>
+    issue.code === "unrecognized_keys"
+      ? `${unknownPrefix}: ${issue.keys.join(", ")}`
+      : otherMessage;
+}
+
 /** The message for a request body that is not a JSON object or has an unknown field. */
-const bodyShapeError: z.core.$ZodErrorMap = (issue) =>
-  issue.code === "unrecognized_keys"
-    ? `Unknown field: ${issue.keys.join(", ")}`
-    : "Request body must be a JSON object";
+const bodyShapeError = strictObjectError(
+  "Unknown field",
+  "Request body must be a JSON object",
+);
 
 const newProductSchema = z.strictObject(productFields, {
   error: bodyShapeError,
@@ -288,8 +305,8 @@ function assertProductExists(db: Db | Tx, id: number): void {
 }
 
 /** The product with `id` and its stock level in thousandths, or `not_found`. */
-function findProduct(tx: Tx, id: number): ProductWithStockRow {
-  const product = selectProductsWithStock(tx, eq(products.id, id)).get();
+function findProduct(db: Db | Tx, id: number): ProductWithStockRow {
+  const product = selectProductsWithStock(db, eq(products.id, id)).get();
   if (product === undefined) throw productNotFound();
   return product;
 }
@@ -355,7 +372,7 @@ function insertStockMovement(
     quantity: number;
     note: string | null;
   },
-  recordedBy: Pick<Worker, "id" | "name">,
+  recordedBy: Recorder,
 ): StockMovement {
   const row = tx
     .insert(stockMovements)
@@ -406,9 +423,7 @@ export function listProducts(db: Db): Product[] {
 /** The product with the id from a URL path segment, with its stock level. */
 export function getProduct(db: Db, rawId: string): Product {
   const id = parseProductId(rawId);
-  const row = selectProductsWithStock(db, eq(products.id, id)).get();
-  if (row === undefined) throw productNotFound();
-  return toProduct(row);
+  return toProduct(findProduct(db, id));
 }
 
 /**
@@ -485,7 +500,7 @@ function recordStockMovement(
   type: StockMovementType,
   rawProductId: string,
   input: unknown,
-  recordedBy: Pick<Worker, "id" | "name">,
+  recordedBy: Recorder,
 ): StockMovement {
   const productId = parseProductId(rawProductId);
   const fields = parse(movementSchema, input);
@@ -526,7 +541,7 @@ export function recordReceipt(
   db: Db,
   rawProductId: string,
   input: unknown,
-  recordedBy: Pick<Worker, "id" | "name">,
+  recordedBy: Recorder,
 ): StockMovement {
   return recordStockMovement(db, "receipt", rawProductId, input, recordedBy);
 }
@@ -540,7 +555,7 @@ export function recordWriteOff(
   db: Db,
   rawProductId: string,
   input: unknown,
-  recordedBy: Pick<Worker, "id" | "name">,
+  recordedBy: Recorder,
 ): StockMovement {
   return recordStockMovement(db, "write-off", rawProductId, input, recordedBy);
 }
@@ -574,12 +589,7 @@ const movementHistoryQuerySchema = z.strictObject(
       .default(HISTORY_LIMIT_DEFAULT),
     before: positiveIntegerParam(historyBeforeError).optional(),
   },
-  {
-    error: (issue) =>
-      issue.code === "unrecognized_keys"
-        ? `Unknown query parameter: ${issue.keys.join(", ")}`
-        : "Invalid query",
-  },
+  { error: strictObjectError("Unknown query parameter", "Invalid query") },
 );
 
 /** A page of the movement history of a product, newest first. */

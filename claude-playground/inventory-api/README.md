@@ -202,15 +202,20 @@ Rules for `POST /products` with the body `{ name, sku, unit }`:
 - The unit is one of `pcs`, `kg`, `l`, `m`.
 - Other fields are not allowed.
 
-Errors:
+Errors of `POST /products`:
 
-| Status | Body                                                 | When                                                                                                     |
-| ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `400`  | `{"error":"..."}`                                    | Body is not a JSON object, a field is missing, has a wrong type or value, or is unknown; id is not valid |
-| `404`  | `{"error":"Product not found"}`                      | No product with this id                                                                                  |
-| `409`  | `{"error":"A product with this SKU already exists"}` | Another product has this SKU in any letter case                                                          |
+| Status | Body                                                 | When                                                                                    |
+| ------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `400`  | `{"error":"..."}`                                    | Body is not a JSON object, a field is missing, has a wrong type or value, or is unknown |
+| `409`  | `{"error":"A product with this SKU already exists"}` | Another product has this SKU in any letter case                                         |
 
 The id in `/products/:id` is a positive integer without leading zeros.
+Errors of every endpoint with `/products/:id`:
+
+| Status | Body                                                | When                    |
+| ------ | --------------------------------------------------- | ----------------------- |
+| `400`  | `{"error":"Product id must be a positive integer"}` | The id is not valid     |
+| `404`  | `{"error":"Product not found"}`                     | No product with this id |
 
 ### Changing and deleting products
 
