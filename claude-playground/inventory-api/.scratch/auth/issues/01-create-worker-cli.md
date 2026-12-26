@@ -6,7 +6,7 @@ This ticket adds the `workers` table, the password module, email normalization, 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] One migration adds the `workers` table: `id`, `email` (unique), `name`, `password_hash`, `created_at`.
 - [ ] `createWorker` stores the email trimmed and lowercased.
