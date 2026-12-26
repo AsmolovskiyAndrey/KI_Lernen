@@ -4,7 +4,7 @@ Date: 2026-12-26
 
 ## Status
 
-Accepted
+Accepted. The worker deletion part is superseded by ADR 0004.
 
 ## Context
 
