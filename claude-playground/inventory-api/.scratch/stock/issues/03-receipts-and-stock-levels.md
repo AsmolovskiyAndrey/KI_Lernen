@@ -1,6 +1,6 @@
 # 03: Receipts and stock levels
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 01 (deactivate workers), 02 (create and view products).
 
