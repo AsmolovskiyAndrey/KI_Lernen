@@ -1,10 +1,11 @@
-import { eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.ts";
 import {
   productUnits,
   products,
   stockMovements,
+  workers,
   type ProductUnit,
   type StockMovementType,
 } from "../db/schema.ts";
@@ -398,4 +399,88 @@ export function recordWriteOff(
   recordedBy: Pick<Worker, "id" | "name">,
 ): StockMovement {
   return recordStockMovement(db, "write-off", rawProductId, input, recordedBy);
+}
+
+const HISTORY_LIMIT_DEFAULT = 50;
+const HISTORY_LIMIT_MAX = 200;
+const historyLimitError = `limit must be an integer from 1 to ${HISTORY_LIMIT_MAX}`;
+
+/**
+ * A query parameter that holds a positive integer in canonical form (digits,
+ * no leading zero), as a number. A repeated parameter is an array: invalid.
+ */
+function positiveIntegerParam(message: string) {
+  return z
+    .string({ error: message })
+    .regex(/^[1-9][0-9]*$/, { error: message })
+    .transform(Number)
+    .refine(Number.isSafeInteger, { error: message });
+}
+
+/** The query of `GET /products/:id/movements`. */
+const movementHistoryQuerySchema = z.strictObject(
+  {
+    limit: positiveIntegerParam(historyLimitError)
+      .refine((limit) => limit <= HISTORY_LIMIT_MAX, {
+        error: historyLimitError,
+      })
+      .default(HISTORY_LIMIT_DEFAULT),
+    before: positiveIntegerParam("before must be a movement id").optional(),
+  },
+  {
+    error: (issue) =>
+      issue.code === "unrecognized_keys"
+        ? `Unknown query parameter: ${issue.keys.join(", ")}`
+        : "Invalid query",
+  },
+);
+
+/** A page of the movement history of a product, newest first. */
+export type MovementHistoryPage = {
+  movements: StockMovement[];
+  /** The `before` for the next, older page, or `null` when there is none. */
+  nextBefore: number | null;
+};
+
+/**
+ * The movement history of the product with the id from a URL path segment,
+ * newest first. `query` is the query string as Express parsed it.
+ */
+export function listStockMovements(
+  db: Db,
+  rawProductId: string,
+  query: unknown,
+): MovementHistoryPage {
+  const productId = parseProductId(rawProductId);
+  const { limit, before } = parse(movementHistoryQuerySchema, query);
+  const product = db
+    .select({ id: products.id })
+    .from(products)
+    .where(eq(products.id, productId))
+    .get();
+  if (product === undefined) throw productNotFound();
+
+  // Ids grow with time and never tie, unlike `recordedAt`, so the id orders
+  // the history and marks a page boundary. One row more than `limit` tells
+  // whether older movements exist.
+  const rows = db
+    .select({
+      ...stockMovementColumns,
+      recordedBy: { id: workers.id, name: workers.name },
+    })
+    .from(stockMovements)
+    .innerJoin(workers, eq(workers.id, stockMovements.workerId))
+    .where(
+      and(
+        eq(stockMovements.productId, productId),
+        before === undefined ? undefined : lt(stockMovements.id, before),
+      ),
+    )
+    .orderBy(desc(stockMovements.id))
+    .limit(limit + 1)
+    .all();
+  const movements = rows.slice(0, limit).map(toStockMovement);
+  const oldestOnPage = movements.at(-1);
+  const hasOlder = rows.length > limit && oldestOnPage !== undefined;
+  return { movements, nextBefore: hasOlder ? oldestOnPage.id : null };
 }

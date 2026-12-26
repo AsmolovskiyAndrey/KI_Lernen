@@ -176,6 +176,7 @@ Every products endpoint needs a session; without one the answer is
 | `GET /products/:id`             | `200` the product                                   |
 | `POST /products/:id/receipts`   | `201` the new receipt (a stock movement)            |
 | `POST /products/:id/write-offs` | `201` the new write-off (a stock movement)          |
+| `GET /products/:id/movements`   | `200` a page of the movement history, newest first  |
 
 A product is `{ "id", "name", "sku", "unit", "stockLevel" }`. A new product
 has a stock level of 0. The stock level is all receipts minus all write-offs
@@ -268,6 +269,32 @@ HTTP/1.1 409 Conflict
 ```
 
 `stockLevel` is the current stock level; nothing is recorded.
+
+## Movement history
+
+`GET /products/:id/movements` returns the stock movements of one product,
+receipts and write-offs mixed, newest first, one page at a time.
+
+```sh
+curl -i -b cookies.txt "http://localhost:3000/products/1/movements?limit=1"
+# HTTP/1.1 200 OK
+# {"movements":[{"id":2,"productId":1,"type":"write-off","quantity":0.5,"note":"Sale 0815",
+#  "recordedAt":"2026-12-26T11:00:00.000Z","recordedBy":{"id":1,"name":"Anna Schmidt"}}],
+#  "nextBefore":2}
+```
+
+- Each movement has the same shape as the answer of a receipt or write-off.
+  `recordedBy` keeps the name of a worker who was deactivated later.
+- `limit` is an integer from 1 to 200, default 50.
+- `before=<movementId>` returns only movements older than that movement.
+  Pass `nextBefore` of a page as `before` to get the next, older page.
+  `nextBefore` is `null` when there are no older movements.
+- `before` is a position in time: any movement id works, also one of another
+  product or one that does not exist.
+- Other query parameters are not allowed.
+
+Errors: `400` for an invalid id, `limit` or `before`, or an unknown query
+parameter; `404 {"error":"Product not found"}` for an unknown product.
 
 ## Configuration
 

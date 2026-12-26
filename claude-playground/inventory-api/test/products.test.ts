@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
 import { stockMovements } from "../src/db/schema.ts";
-import { createWorker } from "../src/workers/worker-accounts.ts";
+import {
+  createWorker,
+  deactivateWorker,
+} from "../src/workers/worker-accounts.ts";
 import { createAnna, loginAs, loginAsAnna } from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
@@ -59,6 +62,13 @@ describe("products", () => {
       .send(body as object);
   }
 
+  /** `query` is the raw query string, for example `limit=2&before=5`. */
+  function getMovements(productId: number | string, query = "") {
+    return app()
+      .get(`/products/${productId}/movements?${query}`)
+      .set("Cookie", cookie);
+  }
+
   /** Creates the test product Basmati rice, counted in `kg`, and returns its id. */
   async function postRice(): Promise<number> {
     const res = await postProduct({
@@ -77,6 +87,7 @@ describe("products", () => {
       ["GET", "/products/abc"],
       ["POST", "/products/1/receipts"],
       ["POST", "/products/1/write-offs"],
+      ["GET", "/products/1/movements"],
     ] as const)("%s %s returns 401", async (method, path) => {
       const req = method === "POST" ? app().post(path) : app().get(path);
 
@@ -873,5 +884,263 @@ describe("products", () => {
         });
       },
     );
+  });
+
+  describe("GET /products/:id/movements", () => {
+    it("returns an empty page for a product without movements", async () => {
+      const riceId = await postRice();
+
+      const res = await getMovements(riceId);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ movements: [], nextBefore: null });
+    });
+
+    it("returns receipts and write-offs newest first, each as POST returned it", async () => {
+      const riceId = await postRice();
+      const first = await postReceipt(riceId, {
+        quantity: 2.5,
+        note: "Invoice 4711",
+      });
+      const second = await postWriteOff(riceId, { quantity: 0.5 });
+      const third = await postReceipt(riceId, { quantity: 1 });
+
+      const res = await getMovements(riceId);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        movements: [third.body, second.body, first.body],
+        nextBefore: null,
+      });
+      expect(res.body.movements[2]).toEqual({
+        id: first.body.id,
+        productId: riceId,
+        type: "receipt",
+        quantity: 2.5,
+        note: "Invoice 4711",
+        recordedAt: expect.any(String),
+        recordedBy: { id: expect.any(Number), name: "Anna Schmidt" },
+      });
+    });
+
+    it("returns only the movements of this product", async () => {
+      const riceId = await postRice();
+      const rope = await postRope();
+      const riceReceipt = await postReceipt(riceId, { quantity: 1 });
+      await postReceipt(rope.body.id, { quantity: 3 });
+
+      const res = await getMovements(riceId);
+
+      expect(res.body.movements).toEqual([riceReceipt.body]);
+    });
+
+    it("still names a worker who was deactivated after recording a movement", async () => {
+      const riceId = await postRice();
+      const ben = await createWorker(db, {
+        email: "ben@example.com",
+        name: "Ben Meyer",
+        password: "another long password",
+      });
+      const benCookie = await loginAs(
+        db,
+        "ben@example.com",
+        "another long password",
+      );
+      await app()
+        .post(`/products/${riceId}/receipts`)
+        .set("Cookie", benCookie)
+        .send({ quantity: 1 });
+      deactivateWorker(db, "ben@example.com");
+
+      const res = await getMovements(riceId);
+
+      expect(res.body.movements[0].recordedBy).toEqual({
+        id: ben.id,
+        name: "Ben Meyer",
+      });
+    });
+
+    describe("pages", () => {
+      /** Records `count` receipts of 1, 2, 3, ... kg and returns their ids, oldest first. */
+      async function postReceipts(
+        productId: number,
+        count: number,
+      ): Promise<number[]> {
+        const ids: number[] = [];
+        for (let quantity = 1; quantity <= count; quantity += 1) {
+          const res = await postReceipt(productId, { quantity });
+          ids.push(res.body.id);
+        }
+        return ids;
+      }
+
+      function idsOf(res: request.Response): number[] {
+        return res.body.movements.map(
+          (movement: { id: number }) => movement.id,
+        );
+      }
+
+      it("returns 50 movements by default and points to the older ones", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 51);
+        const newestFirst = ids.toReversed();
+
+        const res = await getMovements(riceId);
+
+        expect(res.status).toBe(200);
+        expect(idsOf(res)).toEqual(newestFirst.slice(0, 50));
+        expect(res.body.nextBefore).toBe(newestFirst[49]);
+      });
+
+      it("returns at most `limit` movements", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 3);
+
+        const res = await getMovements(riceId, "limit=2");
+
+        expect(idsOf(res)).toEqual([ids[2], ids[1]]);
+        expect(res.body.nextBefore).toBe(ids[1]);
+      });
+
+      it("returns nextBefore null when the page holds the oldest movement", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 2);
+
+        const res = await getMovements(riceId, "limit=2");
+
+        expect(idsOf(res)).toEqual([ids[1], ids[0]]);
+        expect(res.body.nextBefore).toBeNull();
+      });
+
+      it("returns only movements older than `before`", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 4);
+
+        const res = await getMovements(riceId, `before=${ids[2]}`);
+
+        expect(idsOf(res)).toEqual([ids[1], ids[0]]);
+        expect(res.body.nextBefore).toBeNull();
+      });
+
+      it("returns every movement exactly once when walking all pages", async () => {
+        const riceId = await postRice();
+        const rope = await postRope();
+        const ids: number[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          ids.push(...(await postReceipts(riceId, 2)));
+          await postReceipt(rope.body.id, { quantity: 1 });
+        }
+
+        const seen: number[] = [];
+        let res = await getMovements(riceId, "limit=3");
+        seen.push(...idsOf(res));
+        while (res.body.nextBefore !== null) {
+          res = await getMovements(
+            riceId,
+            `limit=3&before=${res.body.nextBefore}`,
+          );
+          seen.push(...idsOf(res));
+        }
+
+        expect(seen).toEqual(ids.toReversed());
+      });
+
+      it("returns up to 200 movements with limit=200", async () => {
+        const riceId = await postRice();
+        await postReceipts(riceId, 201);
+
+        const res = await getMovements(riceId, "limit=200");
+
+        expect(res.status).toBe(200);
+        expect(res.body.movements).toHaveLength(200);
+        expect(res.body.nextBefore).not.toBeNull();
+      });
+
+      it("treats `before` as a position, also for a movement of another product", async () => {
+        const riceId = await postRice();
+        const rope = await postRope();
+        const older = await postReceipt(riceId, { quantity: 1 });
+        const ropeReceipt = await postReceipt(rope.body.id, { quantity: 1 });
+        await postReceipt(riceId, { quantity: 2 });
+
+        const res = await getMovements(riceId, `before=${ropeReceipt.body.id}`);
+
+        expect(res.status).toBe(200);
+        expect(idsOf(res)).toEqual([older.body.id]);
+      });
+
+      it("returns all movements for a `before` newer than every movement", async () => {
+        const riceId = await postRice();
+        const ids = await postReceipts(riceId, 2);
+
+        const res = await getMovements(riceId, "before=9007199254740991");
+
+        expect(idsOf(res)).toEqual(ids.toReversed());
+      });
+    });
+
+    it.each([
+      "limit=0",
+      "limit=201",
+      "limit=-1",
+      "limit=1.5",
+      "limit=abc",
+      "limit=",
+      "limit=01",
+      "limit=1&limit=2",
+    ])("returns 400 for %s", async (query) => {
+      const riceId = await postRice();
+
+      const res = await getMovements(riceId, query);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "limit must be an integer from 1 to 200",
+      });
+    });
+
+    it.each([
+      "before=0",
+      "before=-1",
+      "before=abc",
+      "before=",
+      "before=9007199254740993",
+      "before=1&before=2",
+    ])("returns 400 for %s", async (query) => {
+      const riceId = await postRice();
+
+      const res = await getMovements(riceId, query);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: "before must be a movement id" });
+    });
+
+    it("returns 400 for an unknown query parameter", async () => {
+      const riceId = await postRice();
+
+      const res = await getMovements(riceId, "limit=2&offset=10");
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: "Unknown query parameter: offset" });
+    });
+
+    it.each(["999", "9007199254740993"])(
+      "returns 404 for the unknown product id %s",
+      async (id) => {
+        const res = await getMovements(id);
+
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ error: "Product not found" });
+      },
+    );
+
+    it("returns 400 for an invalid product id", async () => {
+      const res = await getMovements("abc");
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Product id must be a positive integer",
+      });
+    });
   });
 });

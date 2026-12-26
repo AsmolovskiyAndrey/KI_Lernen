@@ -6,6 +6,7 @@ import {
   getProduct,
   InsufficientStockError,
   listProducts,
+  listStockMovements,
   ProductError,
   recordReceipt,
   recordWriteOff,
@@ -69,6 +70,10 @@ export function productsRouter(db: Db): Router {
       currentWorker(res),
     );
     res.status(201).json(movement);
+  });
+
+  router.get("/products/:id/movements", (req, res) => {
+    res.status(200).json(listStockMovements(db, req.params.id, req.query));
   });
 
   router.use(productErrorHandler);
