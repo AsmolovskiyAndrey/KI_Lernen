@@ -6,7 +6,7 @@ This ticket adds `resetPassword` and `deleteWorker` to the worker accounts modul
 
 **Blocked by:** 02 (Worker logs in and gets a session cookie)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `resetPassword` applies the same password rules as `createWorker` (NFC, 15–128 code points, no `\p{Cc}`).
 - [ ] After `resetPassword`, the new password verifies and the old one does not.
