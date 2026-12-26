@@ -6,13 +6,13 @@ See the spec (`.scratch/auth/spec.md`) and ADR 0003.
 
 **Blocked by:** 03 (Protect all routes by default and show the current worker)
 
-**Status:** done
+Status: done
 
-- [ ] `POST /auth/logout` with a valid session returns `204`.
-- [ ] The response clears the `session` cookie (same `Path`, `HttpOnly`, `SameSite=Strict`, and `Secure` as on login).
-- [ ] After logout, a request with the old cookie returns `401 {"error":"Unauthorized"}`.
-- [ ] Logout deletes only the current session; another session of the same worker still works.
-- [ ] `POST /auth/logout` without a valid session returns `401 {"error":"Unauthorized"}`.
-- [ ] README mentions logout in the curl example.
-- [ ] Tests go through `createApp` with supertest (seam 1).
-- [ ] `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` pass.
+- [x] `POST /auth/logout` with a valid session returns `204`.
+- [x] The response clears the `session` cookie (same `Path`, `HttpOnly`, `SameSite=Strict`, and `Secure` as on login).
+- [x] After logout, a request with the old cookie returns `401 {"error":"Unauthorized"}`.
+- [x] Logout deletes only the current session; another session of the same worker still works.
+- [x] `POST /auth/logout` without a valid session returns `401 {"error":"Unauthorized"}`.
+- [x] README mentions logout in the curl example.
+- [x] Tests go through `createApp` with supertest (seam 1).
+- [x] `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` pass.

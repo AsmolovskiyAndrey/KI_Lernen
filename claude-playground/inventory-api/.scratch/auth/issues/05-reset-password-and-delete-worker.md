@@ -6,16 +6,16 @@ This ticket adds `resetPassword` and `deleteWorker` to the worker accounts modul
 
 **Blocked by:** 02 (Worker logs in and gets a session cookie)
 
-**Status:** done
+Status: done
 
-- [ ] `resetPassword` applies the same password rules as `createWorker` (NFC, 15–128 code points, no `\p{Cc}`).
-- [ ] After `resetPassword`, the new password verifies and the old one does not.
-- [ ] `resetPassword` deletes all sessions of the worker; sessions of other workers stay.
-- [ ] `deleteWorker` deletes the worker and all their sessions (`ON DELETE CASCADE`); other workers and their sessions stay.
-- [ ] Both operations find the worker by email, case-insensitive and ignoring surrounding spaces.
-- [ ] Both operations return an explicit error for an unknown email and change nothing.
-- [ ] `npm run worker:reset-password` reads the new password from a hidden interactive prompt, never from arguments.
-- [ ] Both CLI commands print a clear success or error message.
-- [ ] README documents both commands.
-- [ ] Tests go through the worker accounts module (seam 2); session removal is checked in the database.
-- [ ] `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` pass.
+- [x] `resetPassword` applies the same password rules as `createWorker` (NFC, 15–128 code points, no `\p{Cc}`).
+- [x] After `resetPassword`, the new password verifies and the old one does not.
+- [x] `resetPassword` deletes all sessions of the worker; sessions of other workers stay.
+- [x] `deleteWorker` deletes the worker and all their sessions (`ON DELETE CASCADE`); other workers and their sessions stay.
+- [x] Both operations find the worker by email, case-insensitive and ignoring surrounding spaces.
+- [x] Both operations return an explicit error for an unknown email and change nothing.
+- [x] `npm run worker:reset-password` reads the new password from a hidden interactive prompt, never from arguments.
+- [x] Both CLI commands print a clear success or error message.
+- [x] README documents both commands.
+- [x] Tests go through the worker accounts module (seam 2); session removal is checked in the database.
+- [x] `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` pass.

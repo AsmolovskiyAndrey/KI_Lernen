@@ -18,7 +18,8 @@ extended. Deleting the session from the database signs the worker out at once.
 Only `GET /health` and `POST /auth/login` work without a session. Every other route, including every
 route added later, requires a session by default.
 
-There is no public registration. The server operator manages workers with CLI commands.
+There is no public registration endpoint. Registration is the `worker:create` CLI command of the server operator,
+not an HTTP request. So without a session only `GET /health` and `POST /auth/login` are available.
 
 Decisions and reasons: ADR 0003 (session cookie authentication). Terms: Worker, Session,
 Session token, Public endpoint (see the glossary).
