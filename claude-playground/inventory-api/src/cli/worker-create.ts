@@ -5,12 +5,10 @@
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config/env.ts";
 import { openDatabase } from "../db/client.ts";
-import {
-  createWorker,
-  WorkerAccountError,
-} from "../workers/worker-accounts.ts";
+import { createWorker } from "../workers/worker-accounts.ts";
 import { normalizePassword } from "../workers/password.ts";
-import { PromptAbortedError, promptHidden } from "./hidden-prompt.ts";
+import { promptHidden } from "./hidden-prompt.ts";
+import { reportFailure } from "./worker-cli.ts";
 
 const usage =
   'Usage: npm run worker:create -- --email <email> --name "<name>"\n' +
@@ -62,18 +60,5 @@ async function main(): Promise<number> {
 try {
   process.exitCode = await main();
 } catch (error) {
-  if (error instanceof PromptAbortedError) {
-    console.error("Aborted. No worker was created.");
-    process.exitCode = 130;
-  } else if (error instanceof WorkerAccountError) {
-    console.error(`Error: ${error.message}. No worker was created.`);
-    process.exitCode = 1;
-  } else {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`Error: ${message}. No worker was created.`);
-    if (message.includes("no such table")) {
-      console.error('Run "npm run db:migrate" first.');
-    }
-    process.exitCode = 1;
-  }
+  process.exitCode = reportFailure(error, "No worker was created.");
 }

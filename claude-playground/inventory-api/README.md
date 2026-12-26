@@ -50,6 +50,41 @@ Rules:
 On an error the command prints the reason, creates nothing and exits with a
 non-zero code.
 
+## Reset a password
+
+When a worker forgot their password, the server operator gives them a new one:
+
+```sh
+npm run worker:reset-password -- --email anna@example.com
+```
+
+The command asks for the new password twice in a hidden prompt, like
+`worker:create`. The same password rules apply. The command ends all sessions
+of the worker, so every device must log in again with the new password.
+Sessions of other workers stay valid.
+
+```
+New password:
+Repeat new password:
+Reset the password of worker #1: Anna Schmidt <anna@example.com>. All their sessions have ended.
+```
+
+## Delete a worker
+
+When a worker leaves, the server operator deletes them:
+
+```sh
+npm run worker:delete -- --email anna@example.com
+# Deleted worker #1: Anna Schmidt <anna@example.com>. All their sessions have ended.
+```
+
+The command deletes the worker and all their sessions at once. It does not ask
+for confirmation, and it cannot be undone.
+
+Both commands find the worker by email in any letter case and with surrounding
+spaces. For an unknown email they print `Error: No worker with email ...`,
+change nothing and exit with a non-zero code.
+
 ## Run
 
 ```sh
@@ -120,17 +155,19 @@ Without a valid session the answer is `401 {"error":"Unauthorized"}`.
 
 ## Scripts
 
-| Script                  | What it does                                  |
-| ----------------------- | --------------------------------------------- |
-| `npm run dev`           | Start the server and restart on file changes  |
-| `npm test`              | Run the tests (Vitest, in-memory SQLite)      |
-| `npm run typecheck`     | Check types with `tsc`                        |
-| `npm run lint`          | Run ESLint                                    |
-| `npm run format`        | Format files with Prettier                    |
-| `npm run format:check`  | Check formatting                              |
-| `npm run db:generate`   | Generate a migration from `src/db/schema.ts`  |
-| `npm run db:migrate`    | Apply migrations to the database              |
-| `npm run worker:create` | Create a worker (password in a hidden prompt) |
+| Script                          | What it does                                  |
+| ------------------------------- | --------------------------------------------- |
+| `npm run dev`                   | Start the server and restart on file changes  |
+| `npm test`                      | Run the tests (Vitest, in-memory SQLite)      |
+| `npm run typecheck`             | Check types with `tsc`                        |
+| `npm run lint`                  | Run ESLint                                    |
+| `npm run format`                | Format files with Prettier                    |
+| `npm run format:check`          | Check formatting                              |
+| `npm run db:generate`           | Generate a migration from `src/db/schema.ts`  |
+| `npm run db:migrate`            | Apply migrations to the database              |
+| `npm run worker:create`         | Create a worker (password in a hidden prompt) |
+| `npm run worker:reset-password` | Set a new password, end the worker's sessions |
+| `npm run worker:delete`         | Delete a worker and their sessions            |
 
 ## Project layout
 

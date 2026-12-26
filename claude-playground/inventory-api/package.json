@@ -15,7 +15,9 @@
     "format:check": "prettier --check .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "worker:create": "node --env-file-if-exists=.env src/cli/worker-create.ts"
+    "worker:create": "node --env-file-if-exists=.env src/cli/worker-create.ts",
+    "worker:reset-password": "node --env-file-if-exists=.env src/cli/worker-reset-password.ts",
+    "worker:delete": "node --env-file-if-exists=.env src/cli/worker-delete.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

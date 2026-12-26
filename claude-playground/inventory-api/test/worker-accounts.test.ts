@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/client.ts";
-import { workers } from "../src/db/schema.ts";
+import { sessions, workers } from "../src/db/schema.ts";
+import { createSession } from "../src/sessions/sessions.ts";
 import { verifyPassword } from "../src/workers/password.ts";
 import {
   createWorker,
+  deleteWorker,
+  resetPassword,
+  verifyCredentials,
   WorkerAccountError,
 } from "../src/workers/worker-accounts.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
@@ -13,6 +17,33 @@ const validPassword = "correct horse battery";
 /** Direct database read, only where the criterion is about stored data. */
 function storedWorkers(db: Db) {
   return db.select().from(workers).all();
+}
+
+/** Worker ids of the stored sessions, one entry per session. */
+function storedSessionOwners(db: Db) {
+  return db
+    .select({ workerId: sessions.workerId })
+    .from(sessions)
+    .all()
+    .map((s) => s.workerId);
+}
+
+/** Creates the workers Anna (two sessions) and Ben (one session). */
+async function createAnnaAndBen(db: Db) {
+  const anna = await createWorker(db, {
+    email: "anna@example.com",
+    name: "Anna",
+    password: validPassword,
+  });
+  const ben = await createWorker(db, {
+    email: "ben@example.com",
+    name: "Ben",
+    password: validPassword,
+  });
+  createSession(db, anna.id);
+  createSession(db, anna.id);
+  createSession(db, ben.id);
+  return { anna, ben };
 }
 
 describe("createWorker", () => {
@@ -262,5 +293,183 @@ describe("createWorker password storage", () => {
     expect(await verifyPassword("Gru\u0308ße aus Ko\u0308ln!", hash)).toBe(
       true,
     );
+  });
+});
+
+describe("resetPassword", () => {
+  let db: Db;
+
+  beforeEach(() => {
+    db = createTestDb();
+  });
+
+  afterEach(() => {
+    closeTestDb(db);
+  });
+
+  const newPassword = "a brand new passphrase";
+
+  it("makes the new password verify and the old one fail", async () => {
+    await createWorker(db, {
+      email: "anna@example.com",
+      name: "Anna",
+      password: validPassword,
+    });
+
+    await resetPassword(db, "anna@example.com", newPassword);
+
+    expect(
+      await verifyCredentials(db, "anna@example.com", newPassword),
+    ).toMatchObject({ email: "anna@example.com" });
+    expect(
+      await verifyCredentials(db, "anna@example.com", validPassword),
+    ).toBeNull();
+  });
+
+  it("deletes all sessions of the worker and keeps those of others", async () => {
+    const { ben } = await createAnnaAndBen(db);
+
+    await resetPassword(db, "anna@example.com", newPassword);
+
+    expect(storedSessionOwners(db)).toEqual([ben.id]);
+  });
+
+  it.each([
+    ["an unknown email", "ben@example.com"],
+    ["an invalid email", "not an email"],
+  ])("rejects %s and changes nothing", async (_, email) => {
+    const anna = await createWorker(db, {
+      email: "anna@example.com",
+      name: "Anna",
+      password: validPassword,
+    });
+    createSession(db, anna.id);
+    const before = storedWorkers(db);
+
+    const result = resetPassword(db, email, newPassword);
+
+    await expect(result).rejects.toBeInstanceOf(WorkerAccountError);
+    await expect(result).rejects.toMatchObject({
+      code: "unknown_worker",
+      message: `No worker with email ${email}`,
+    });
+    expect(storedWorkers(db)).toEqual(before);
+    expect(storedSessionOwners(db)).toEqual([anna.id]);
+  });
+
+  it.each([
+    [
+      "14 characters",
+      "a".repeat(14),
+      "Password must be at least 15 characters",
+    ],
+    [
+      "129 characters",
+      "a".repeat(129),
+      "Password must be at most 128 characters",
+    ],
+    [
+      "a control character",
+      "a brand new\tpassphrase",
+      "Password must not contain control characters",
+    ],
+  ])(
+    "rejects a new password of %s and changes nothing",
+    async (_, password, message) => {
+      const anna = await createWorker(db, {
+        email: "anna@example.com",
+        name: "Anna",
+        password: validPassword,
+      });
+      createSession(db, anna.id);
+      const before = storedWorkers(db);
+
+      const result = resetPassword(db, "anna@example.com", password);
+
+      await expect(result).rejects.toMatchObject({
+        name: "WorkerAccountError",
+        code: "invalid_password",
+        message,
+      });
+      expect(storedWorkers(db)).toEqual(before);
+      expect(storedSessionOwners(db)).toEqual([anna.id]);
+    },
+  );
+
+  it("counts 15 decomposed umlauts as 15 characters and accepts the precomposed form at login", async () => {
+    await createWorker(db, {
+      email: "anna@example.com",
+      name: "Anna",
+      password: validPassword,
+    });
+
+    await resetPassword(db, "anna@example.com", "u\u0308".repeat(15));
+
+    expect(
+      await verifyCredentials(db, "anna@example.com", "\u00fc".repeat(15)),
+    ).toMatchObject({ email: "anna@example.com" });
+  });
+
+  it("finds the worker by email in any letter case and with surrounding spaces", async () => {
+    await createWorker(db, {
+      email: "anna@example.com",
+      name: "Anna",
+      password: validPassword,
+    });
+
+    const worker = await resetPassword(db, "  ANNA@Example.com\t", newPassword);
+
+    expect(worker).toMatchObject({ email: "anna@example.com", name: "Anna" });
+    expect(
+      await verifyCredentials(db, "anna@example.com", newPassword),
+    ).not.toBeNull();
+  });
+});
+
+describe("deleteWorker", () => {
+  let db: Db;
+
+  beforeEach(() => {
+    db = createTestDb();
+  });
+
+  afterEach(() => {
+    closeTestDb(db);
+  });
+
+  it("deletes the worker and all their sessions and keeps the others", async () => {
+    const { anna, ben } = await createAnnaAndBen(db);
+
+    const deleted = deleteWorker(db, "anna@example.com");
+
+    expect(deleted).toEqual(anna);
+    expect(storedWorkers(db).map((w) => w.email)).toEqual(["ben@example.com"]);
+    expect(storedSessionOwners(db)).toEqual([ben.id]);
+  });
+
+  it.each([
+    ["an unknown email", "carla@example.com"],
+    ["an invalid email", "not an email"],
+  ])("rejects %s and changes nothing", async (_, email) => {
+    await createAnnaAndBen(db);
+    const workersBefore = storedWorkers(db);
+    const sessionsBefore = storedSessionOwners(db);
+
+    expect(() => deleteWorker(db, email)).toThrow(
+      expect.objectContaining({
+        name: "WorkerAccountError",
+        code: "unknown_worker",
+        message: `No worker with email ${email}`,
+      }),
+    );
+    expect(storedWorkers(db)).toEqual(workersBefore);
+    expect(storedSessionOwners(db)).toEqual(sessionsBefore);
+  });
+
+  it("finds the worker by email in any letter case and with surrounding spaces", async () => {
+    const { anna, ben } = await createAnnaAndBen(db);
+
+    expect(deleteWorker(db, "  ANNA@Example.com\t")).toEqual(anna);
+    expect(storedWorkers(db).map((w) => w.id)).toEqual([ben.id]);
   });
 });
