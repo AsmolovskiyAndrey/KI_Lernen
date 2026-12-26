@@ -5,6 +5,7 @@ import { requireAuth } from "./auth/require-auth.ts";
 import { sessionRouter } from "./auth/session.router.ts";
 import type { Db } from "./db/client.ts";
 import { healthRouter } from "./health/health.router.ts";
+import { productsRouter } from "./products/products.router.ts";
 
 export type AppOptions = {
   /** Adds the `Secure` flag to the session cookie. Off only for local HTTP. */
@@ -61,6 +62,7 @@ export function createApp(db: Db, options: AppOptions): Express {
   app.use(requireAuth(db));
 
   app.use(sessionRouter(db, options));
+  app.use(productsRouter(db));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

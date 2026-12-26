@@ -2,7 +2,8 @@
 
 Inventory API for a small shop. TypeScript, Express 5, Drizzle ORM and SQLite.
 
-It has no business endpoints yet, only `GET /health` and `POST /auth/login`.
+Signed-in workers keep the list of products of the warehouse. Stock movements
+are not built yet, so every product has a stock level of 0.
 
 ## Requirements
 
@@ -162,6 +163,48 @@ rm cookies.txt
 
 Without a valid session the answer is `401 {"error":"Unauthorized"}`.
 
+## Products
+
+A product is a kind of goods that the warehouse keeps (see `GLOSSARY.md`).
+Every products endpoint needs a session; without one the answer is
+`401 {"error":"Unauthorized"}`.
+
+| Endpoint            | Success                                             |
+| ------------------- | --------------------------------------------------- |
+| `POST /products`    | `201` the new product                               |
+| `GET /products`     | `200` all products, sorted by SKU (any letter case) |
+| `GET /products/:id` | `200` the product                                   |
+
+A product is `{ "id", "name", "sku", "unit", "stockLevel" }`. A new product
+has a stock level of 0.
+
+```sh
+curl -i -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"name":"Basmati rice","sku":"RICE-01","unit":"kg"}' \
+  http://localhost:3000/products
+# HTTP/1.1 201 Created
+# {"id":1,"name":"Basmati rice","sku":"RICE-01","unit":"kg","stockLevel":0}
+```
+
+Rules for `POST /products` with the body `{ name, sku, unit }`:
+
+- The name and the SKU are trimmed. The name has 1 to 200 characters. The SKU
+  has 1 to 64 characters and no control characters (tab, newline, ...).
+- The SKU is unique without regard to letter case and is stored as typed.
+  Letter case is ignored for `A`–`Z` only: `Ä` and `ä` count as different.
+- The unit is one of `pcs`, `kg`, `l`, `m`.
+- Other fields are not allowed.
+
+Errors:
+
+| Status | Body                                                 | When                                                                                                     |
+| ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `400`  | `{"error":"..."}`                                    | Body is not a JSON object, a field is missing, has a wrong type or value, or is unknown; id is not valid |
+| `404`  | `{"error":"Product not found"}`                      | No product with this id                                                                                  |
+| `409`  | `{"error":"A product with this SKU already exists"}` | Another product has this SKU in any letter case                                                          |
+
+The id in `/products/:id` is a positive integer without leading zeros.
+
 ## Configuration
 
 | Variable        | Default         | Meaning                                                     |
@@ -197,6 +240,7 @@ src/db/         Drizzle client and schema
 src/workers/    worker accounts, password rules, email normalization
 src/sessions/   session tokens and their storage
 src/auth/       POST /auth/login
+src/products/   products module and GET/POST /products routes
 src/cli/        CLI commands for the server operator
 src/health/     GET /health
 test/           tests
