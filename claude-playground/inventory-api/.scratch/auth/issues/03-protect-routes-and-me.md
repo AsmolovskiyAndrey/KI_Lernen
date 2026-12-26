@@ -6,7 +6,7 @@ This ticket adds the `requireAuth` middleware, the "find valid session" operatio
 
 **Blocked by:** 02 (Worker logs in and gets a session cookie)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `GET /auth/me` with a valid session returns `200 {id, email, name}` of the current worker.
 - [ ] `GET /auth/me` without a cookie, with an unknown token, or with a malformed cookie returns `401 {"error":"Unauthorized"}`.
