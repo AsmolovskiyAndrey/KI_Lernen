@@ -3,6 +3,7 @@ import { currentWorker } from "../auth/require-auth.ts";
 import type { Db } from "../db/client.ts";
 import {
   createProduct,
+  deleteProduct,
   getProduct,
   InsufficientStockError,
   listProducts,
@@ -10,6 +11,7 @@ import {
   ProductError,
   recordReceipt,
   recordWriteOff,
+  updateProduct,
   type ProductErrorCode,
 } from "./products.ts";
 
@@ -17,6 +19,7 @@ const statusByCode: Record<ProductErrorCode, number> = {
   invalid_input: 400,
   not_found: 404,
   duplicate_sku: 409,
+  has_stock_movements: 409,
   insufficient_stock: 409,
 };
 
@@ -50,6 +53,15 @@ export function productsRouter(db: Db): Router {
 
   router.get("/products/:id", (req, res) => {
     res.status(200).json(getProduct(db, req.params.id));
+  });
+
+  router.patch("/products/:id", (req, res) => {
+    res.status(200).json(updateProduct(db, req.params.id, req.body));
+  });
+
+  router.delete("/products/:id", (req, res) => {
+    deleteProduct(db, req.params.id);
+    res.status(204).end();
   });
 
   router.post("/products/:id/receipts", (req, res) => {

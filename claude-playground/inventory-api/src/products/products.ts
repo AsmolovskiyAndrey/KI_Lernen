@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, lt, ne, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.ts";
 import {
@@ -34,7 +34,11 @@ export type StockMovement = {
 };
 
 export type ProductErrorCode =
-  "invalid_input" | "not_found" | "duplicate_sku" | "insufficient_stock";
+  | "invalid_input"
+  | "not_found"
+  | "duplicate_sku"
+  | "has_stock_movements"
+  | "insufficient_stock";
 
 /** An expected failure of a products operation. Nothing was changed. */
 export class ProductError extends Error {
@@ -84,6 +88,13 @@ const bodyShapeError: z.core.$ZodErrorMap = (issue) =>
 const newProductSchema = z.strictObject(productFields, {
   error: bodyShapeError,
 });
+
+/** The body of a product change: any non-empty subset of the product fields. */
+const productChangesSchema = newProductSchema
+  .partial()
+  .refine((changes) => Object.keys(changes).length > 0, {
+    error: `Request body must have at least one of ${Object.keys(productFields).join(", ")}`,
+  });
 
 /** The body of a receipt or a write-off, before the content checks. */
 const movementSchema = z.strictObject(
@@ -189,6 +200,38 @@ function productNotFound(): ProductError {
   return new ProductError("not_found", "Product not found");
 }
 
+function duplicateSku(): ProductError {
+  return new ProductError(
+    "duplicate_sku",
+    "A product with this SKU already exists",
+  );
+}
+
+function unitChangeRefused(): ProductError {
+  return new ProductError(
+    "has_stock_movements",
+    "The unit of a product with stock movements cannot change",
+  );
+}
+
+function deletionRefused(): ProductError {
+  return new ProductError(
+    "has_stock_movements",
+    "A product with stock movements cannot be deleted",
+  );
+}
+
+/** Whether the product has at least one stock movement. */
+function hasStockMovements(tx: Tx, productId: number): boolean {
+  const movement = tx
+    .select({ id: stockMovements.id })
+    .from(stockMovements)
+    .where(eq(stockMovements.productId, productId))
+    .limit(1)
+    .get();
+  return movement !== undefined;
+}
+
 /** The columns of a product that operations read. */
 const productColumns = {
   id: products.id,
@@ -220,6 +263,27 @@ function selectProductsWithStock(db: Db | Tx, where?: SQL) {
 type ProductWithStockRow = Omit<Product, "stockLevel"> & {
   stockLevelThousandths: number;
 };
+
+/** The product with `id` and its stock level in thousandths, or `not_found`. */
+function findProduct(tx: Tx, id: number): ProductWithStockRow {
+  const product = selectProductsWithStock(tx, eq(products.id, id)).get();
+  if (product === undefined) throw productNotFound();
+  return product;
+}
+
+/** Whether a product other than `productId` has the SKU key `key`. */
+function isSkuKeyTakenByAnotherProduct(
+  tx: Tx,
+  key: string,
+  productId: number,
+): boolean {
+  const other = tx
+    .select({ id: products.id })
+    .from(products)
+    .where(and(eq(products.skuKey, key), ne(products.id, productId)))
+    .get();
+  return other !== undefined;
+}
 
 function toProduct({
   stockLevelThousandths,
@@ -297,12 +361,7 @@ export function createProduct(db: Db, input: unknown): Product {
     .onConflictDoNothing({ target: products.skuKey })
     .returning(productColumns)
     .all();
-  if (row === undefined) {
-    throw new ProductError(
-      "duplicate_sku",
-      "A product with this SKU already exists",
-    );
-  }
+  if (row === undefined) throw duplicateSku();
   // A new product has no stock movements yet.
   return { ...row, stockLevel: 0 };
 }
@@ -324,6 +383,69 @@ export function getProduct(db: Db, rawId: string): Product {
   const row = selectProductsWithStock(db, eq(products.id, id)).get();
   if (row === undefined) throw productNotFound();
   return toProduct(row);
+}
+
+/**
+ * Changes the product with the id from a URL path segment. `input` is the
+ * request body as the client sent it: any subset of `{ name, sku, unit }`.
+ * Returns the changed product with its stock level.
+ */
+export function updateProduct(db: Db, rawId: string, input: unknown): Product {
+  const id = parseProductId(rawId);
+  const fields = parse(productChangesSchema, input);
+  const sku = fields.sku === undefined ? undefined : checkSku(fields.sku);
+  const changes = {
+    ...(fields.name !== undefined && { name: checkName(fields.name) }),
+    ...(sku !== undefined && { sku, skuKey: skuKey(sku) }),
+    ...(fields.unit !== undefined && { unit: fields.unit }),
+  };
+
+  // The checks and the update run in one `immediate` transaction, so no other
+  // writer can add a movement or take the SKU between them. The unique index
+  // on `sku_key` stays as the last line of defence.
+  return db.transaction(
+    (tx) => {
+      const product = findProduct(tx, id);
+      if (
+        changes.unit !== undefined &&
+        changes.unit !== product.unit &&
+        hasStockMovements(tx, id)
+      ) {
+        throw unitChangeRefused();
+      }
+      if (
+        changes.skuKey !== undefined &&
+        isSkuKeyTakenByAnotherProduct(tx, changes.skuKey, id)
+      ) {
+        throw duplicateSku();
+      }
+
+      tx.update(products).set(changes).where(eq(products.id, id)).run();
+      return toProduct(findProduct(tx, id));
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Deletes the product with the id from a URL path segment. A product with
+ * stock movements is never deleted, so its history stays (ADR 0005).
+ */
+export function deleteProduct(db: Db, rawId: string): void {
+  const id = parseProductId(rawId);
+
+  db.transaction(
+    (tx) => {
+      if (hasStockMovements(tx, id)) throw deletionRefused();
+      const deleted = tx
+        .delete(products)
+        .where(eq(products.id, id))
+        .returning({ id: products.id })
+        .get();
+      if (deleted === undefined) throw productNotFound();
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /**
@@ -351,11 +473,7 @@ function recordStockMovement(
   // SQLITE_BUSY when it upgrades a read lock.
   return db.transaction(
     (tx) => {
-      const product = selectProductsWithStock(
-        tx,
-        eq(products.id, productId),
-      ).get();
-      if (product === undefined) throw productNotFound();
+      const product = findProduct(tx, productId);
       checkQuantityForUnit(quantity, product.unit);
       if (type === "write-off" && quantity > product.stockLevelThousandths) {
         throw new InsufficientStockError(
