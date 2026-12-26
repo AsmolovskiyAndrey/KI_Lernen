@@ -1,6 +1,8 @@
 import cookieParser from "cookie-parser";
 import express, { type ErrorRequestHandler, type Express } from "express";
 import { authRouter } from "./auth/auth.router.ts";
+import { requireAuth } from "./auth/require-auth.ts";
+import { sessionRouter } from "./auth/session.router.ts";
 import type { Db } from "./db/client.ts";
 import { healthRouter } from "./health/health.router.ts";
 
@@ -51,8 +53,14 @@ export function createApp(db: Db, options: AppOptions): Express {
   app.use(cookieParser());
   app.use(express.json());
 
+  // Public routers. Only these work without a session (ADR 0003).
   app.use(healthRouter(db));
   app.use(authRouter(db, options));
+
+  // Everything below needs a session, including the 404 handler.
+  app.use(requireAuth(db));
+
+  app.use(sessionRouter());
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

@@ -5,23 +5,18 @@ import { createApp } from "../src/app.ts";
 import type { Db } from "../src/db/client.ts";
 import { sessions } from "../src/db/schema.ts";
 import { createWorker, type Worker } from "../src/workers/worker-accounts.ts";
+import {
+  annaPassword as password,
+  createAnna,
+  sessionCookie,
+} from "./helpers/auth.ts";
 import { closeTestDb, createTestDb } from "./helpers/test-db.ts";
 
-const password = "correct horse battery";
 const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
 /** Direct database read, only where the criterion is about stored data. */
 function storedSessions(db: Db) {
   return db.select().from(sessions).all();
-}
-
-/** The `session` cookie of a response: its value and its attributes. */
-function sessionCookie(res: request.Response) {
-  const header = res.headers["set-cookie"] as unknown as string[] | undefined;
-  const line = header?.find((c) => c.startsWith("session="));
-  if (line === undefined) throw new Error("No session cookie in the response");
-  const [pair, ...attributes] = line.split("; ");
-  return { value: pair!.slice("session=".length), attributes };
 }
 
 describe("POST /auth/login", () => {
@@ -30,11 +25,7 @@ describe("POST /auth/login", () => {
 
   beforeEach(async () => {
     db = createTestDb();
-    anna = await createWorker(db, {
-      email: "anna@example.com",
-      name: "Anna Schmidt",
-      password,
-    });
+    anna = await createAnna(db);
   });
 
   afterEach(() => {

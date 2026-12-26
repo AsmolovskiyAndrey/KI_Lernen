@@ -1,8 +1,10 @@
 // Session tokens and their storage (ADR 0003).
 
 import { createHash, randomBytes } from "node:crypto";
+import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
-import { sessions } from "../db/schema.ts";
+import { sessions, workers } from "../db/schema.ts";
+import type { Worker } from "../workers/worker-accounts.ts";
 
 /** A session lives 7 days from login and is never extended. */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -25,4 +27,32 @@ export function createSession(db: Db, workerId: number): string {
     .values({ tokenHash: hashToken(token), workerId, createdAt, expiresAt })
     .run();
   return token;
+}
+
+/**
+ * Finds the worker of a valid session by its plain token, or `null` when
+ * there is none. A session is valid until `expires_at` (exclusive). An expired
+ * session is deleted and treated as missing. Finding never extends a session.
+ */
+export function findValidSession(db: Db, token: string): Worker | null {
+  const tokenHash = hashToken(token);
+  const found = db
+    .select({
+      expiresAt: sessions.expiresAt,
+      id: workers.id,
+      email: workers.email,
+      name: workers.name,
+    })
+    .from(sessions)
+    .innerJoin(workers, eq(sessions.workerId, workers.id))
+    .where(eq(sessions.tokenHash, tokenHash))
+    .get();
+  if (found === undefined) return null;
+
+  const { expiresAt, ...worker } = found;
+  if (Date.now() >= expiresAt.getTime()) {
+    db.delete(sessions).where(eq(sessions.tokenHash, tokenHash)).run();
+    return null;
+  }
+  return worker;
 }

@@ -5,8 +5,7 @@ import type { Db } from "../db/client.ts";
 import { createSession, SESSION_TTL_MS } from "../sessions/sessions.ts";
 import { validateLoginPassword } from "../workers/password.ts";
 import { verifyCredentials } from "../workers/worker-accounts.ts";
-
-const SESSION_COOKIE = "session";
+import { SESSION_COOKIE } from "./require-auth.ts";
 
 const loginBodySchema = z.object({ email: z.string(), password: z.string() });
 
