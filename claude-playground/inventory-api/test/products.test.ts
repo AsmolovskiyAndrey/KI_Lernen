@@ -88,8 +88,16 @@ describe("products", () => {
       ["GET", "/products/abc"],
       ["POST", "/products/1/receipts"],
       ["POST", "/products/1/write-offs"],
+      ["PATCH", "/products/1"],
+      ["DELETE", "/products/1"],
     ] as const)("%s %s returns 401", async (method, path) => {
-      const req = method === "POST" ? app().post(path) : app().get(path);
+      const requestByMethod = {
+        POST: () => app().post(path),
+        GET: () => app().get(path),
+        PATCH: () => app().patch(path),
+        DELETE: () => app().delete(path),
+      };
+      const req = requestByMethod[method]();
 
       const res = await req.send({ name: "Rope", sku: "R-1", unit: "m" });
 
@@ -1150,6 +1158,39 @@ describe("products", () => {
       });
       const stored = await getProduct(rope.body.id);
       expect(stored.body).toEqual({ ...rope.body, stockLevel: 10 });
+    });
+
+    describe("for a product whose stock level went back to 0", () => {
+      let rope: { id: number };
+
+      beforeEach(async () => {
+        const created = await postRope();
+        rope = created.body;
+        await postReceipt(rope.id, { quantity: 10 });
+        await postWriteOff(rope.id, { quantity: 10 });
+      });
+
+      it("returns 409 and deletes nothing", async () => {
+        const res = await deleteProduct(rope.id);
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({
+          error: "A product with stock movements cannot be deleted",
+        });
+        const stored = await getProduct(rope.id);
+        expect(stored.body).toEqual({ ...rope, stockLevel: 0 });
+      });
+
+      it("returns 409 for a unit change and changes nothing", async () => {
+        const res = await patchProduct(rope.id, { unit: "kg" });
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({
+          error: "The unit of a product with stock movements cannot change",
+        });
+        const stored = await getProduct(rope.id);
+        expect(stored.body).toEqual({ ...rope, stockLevel: 0 });
+      });
     });
 
     it("returns 404 for an unknown product", async () => {

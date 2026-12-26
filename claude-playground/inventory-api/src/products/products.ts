@@ -1,6 +1,4 @@
-import { SqliteError } from "better-sqlite3";
-import { eq, getTableName, sql, type SQL } from "drizzle-orm";
-import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { and, eq, ne, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.ts";
 import {
@@ -208,19 +206,23 @@ function duplicateSku(): ProductError {
   );
 }
 
-/** Whether `error` is SQLite's answer to a duplicate value in `column`. */
-function isUniqueViolationOf(error: unknown, column: SQLiteColumn): boolean {
-  return (
-    error instanceof SqliteError &&
-    error.code === "SQLITE_CONSTRAINT_UNIQUE" &&
-    error.message ===
-      `UNIQUE constraint failed: ${getTableName(column.table)}.${column.name}`
+function unitChangeRefused(): ProductError {
+  return new ProductError(
+    "has_stock_movements",
+    "The unit of a product with stock movements cannot change",
+  );
+}
+
+function deletionRefused(): ProductError {
+  return new ProductError(
+    "has_stock_movements",
+    "A product with stock movements cannot be deleted",
   );
 }
 
 /** Whether the product has at least one stock movement. */
-function hasStockMovements(db: Pick<Db, "select">, productId: number): boolean {
-  const movement = db
+function hasStockMovements(tx: Tx, productId: number): boolean {
+  const movement = tx
     .select({ id: stockMovements.id })
     .from(stockMovements)
     .where(eq(stockMovements.productId, productId))
@@ -260,6 +262,27 @@ function selectProductsWithStock(db: Db | Tx, where?: SQL) {
 type ProductWithStockRow = Omit<Product, "stockLevel"> & {
   stockLevelThousandths: number;
 };
+
+/** The product with `id` and its stock level in thousandths, or `not_found`. */
+function findProduct(tx: Tx, id: number): ProductWithStockRow {
+  const product = selectProductsWithStock(tx, eq(products.id, id)).get();
+  if (product === undefined) throw productNotFound();
+  return product;
+}
+
+/** Whether a product other than `productId` has the SKU key `key`. */
+function isSkuKeyTakenByAnotherProduct(
+  tx: Tx,
+  key: string,
+  productId: number,
+): boolean {
+  const other = tx
+    .select({ id: products.id })
+    .from(products)
+    .where(and(eq(products.skuKey, key), ne(products.id, productId)))
+    .get();
+  return other !== undefined;
+}
 
 function toProduct({
   stockLevelThousandths,
@@ -376,32 +399,31 @@ export function updateProduct(db: Db, rawId: string, input: unknown): Product {
     ...(fields.unit !== undefined && { unit: fields.unit }),
   };
 
-  db.transaction((tx) => {
-    const product = tx
-      .select({ unit: products.unit })
-      .from(products)
-      .where(eq(products.id, id))
-      .get();
-    if (product === undefined) throw productNotFound();
-    if (
-      changes.unit !== undefined &&
-      changes.unit !== product.unit &&
-      hasStockMovements(tx, id)
-    ) {
-      throw new ProductError(
-        "has_stock_movements",
-        "The unit of a product with stock movements cannot change",
-      );
-    }
+  // The checks and the update run in one `immediate` transaction, so no other
+  // writer can add a movement or take the SKU between them. The unique index
+  // on `sku_key` stays as the last line of defence.
+  return db.transaction(
+    (tx) => {
+      const product = findProduct(tx, id);
+      if (
+        changes.unit !== undefined &&
+        changes.unit !== product.unit &&
+        hasStockMovements(tx, id)
+      ) {
+        throw unitChangeRefused();
+      }
+      if (
+        changes.skuKey !== undefined &&
+        isSkuKeyTakenByAnotherProduct(tx, changes.skuKey, id)
+      ) {
+        throw duplicateSku();
+      }
 
-    try {
       tx.update(products).set(changes).where(eq(products.id, id)).run();
-    } catch (error) {
-      if (isUniqueViolationOf(error, products.skuKey)) throw duplicateSku();
-      throw error;
-    }
-  });
-  return getProduct(db, rawId);
+      return toProduct(findProduct(tx, id));
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /**
@@ -411,20 +433,18 @@ export function updateProduct(db: Db, rawId: string, input: unknown): Product {
 export function deleteProduct(db: Db, rawId: string): void {
   const id = parseProductId(rawId);
 
-  db.transaction((tx) => {
-    if (hasStockMovements(tx, id)) {
-      throw new ProductError(
-        "has_stock_movements",
-        "A product with stock movements cannot be deleted",
-      );
-    }
-    const deleted = tx
-      .delete(products)
-      .where(eq(products.id, id))
-      .returning({ id: products.id })
-      .get();
-    if (deleted === undefined) throw productNotFound();
-  });
+  db.transaction(
+    (tx) => {
+      if (hasStockMovements(tx, id)) throw deletionRefused();
+      const deleted = tx
+        .delete(products)
+        .where(eq(products.id, id))
+        .returning({ id: products.id })
+        .get();
+      if (deleted === undefined) throw productNotFound();
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /**
@@ -452,11 +472,7 @@ function recordStockMovement(
   // SQLITE_BUSY when it upgrades a read lock.
   return db.transaction(
     (tx) => {
-      const product = selectProductsWithStock(
-        tx,
-        eq(products.id, productId),
-      ).get();
-      if (product === undefined) throw productNotFound();
+      const product = findProduct(tx, productId);
       checkQuantityForUnit(quantity, product.unit);
       if (type === "write-off" && quantity > product.stockLevelThousandths) {
         throw new InsufficientStockError(
