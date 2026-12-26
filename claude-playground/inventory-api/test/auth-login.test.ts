@@ -15,6 +15,15 @@ function storedSessions(db: Db) {
   return db.select().from(sessions).all();
 }
 
+/** The `session` cookie of a response: its value and its attributes. */
+function sessionCookie(res: request.Response) {
+  const header = res.headers["set-cookie"] as unknown as string[] | undefined;
+  const line = header?.find((c) => c.startsWith("session="));
+  if (line === undefined) throw new Error("No session cookie in the response");
+  const [pair, ...attributes] = line.split("; ");
+  return { value: pair!.slice("session=".length), attributes };
+}
+
 describe("POST /auth/login", () => {
   let db: Db;
   let anna: Worker;
@@ -32,8 +41,12 @@ describe("POST /auth/login", () => {
     closeTestDb(db);
   });
 
+  function app(cookieSecure = true) {
+    return request(createApp(db, { cookieSecure }));
+  }
+
   function login(body: unknown, cookieSecure = true) {
-    return request(createApp(db, { cookieSecure }))
+    return app(cookieSecure)
       .post("/auth/login")
       .send(body as object);
   }
@@ -96,7 +109,7 @@ describe("POST /auth/login", () => {
     const first = await login({ email: "anna@example.com", password });
     const firstToken = sessionCookie(first).value;
 
-    const second = await request(createApp(db, { cookieSecure: true }))
+    const second = await app()
       .post("/auth/login")
       .set("Cookie", `session=${firstToken}`)
       .send({ email: "anna@example.com", password });
@@ -170,13 +183,23 @@ describe("POST /auth/login", () => {
   });
 
   it("returns 400 for a malformed JSON body", async () => {
-    const res = await request(createApp(db, { cookieSecure: true }))
+    const res = await app()
       .post("/auth/login")
       .set("Content-Type", "application/json")
       .send('{"email": ');
 
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: expect.any(String) });
+  });
+
+  it("returns 413 with a fixed error for a body over the size limit", async () => {
+    const res = await login({
+      email: "anna@example.com",
+      password: "a".repeat(200_000),
+    });
+
+    expect(res.status).toBe(413);
+    expect(res.body).toEqual({ error: "Request body too large" });
   });
 
   it("does not count the 15-character minimum at login", async () => {
@@ -218,12 +241,3 @@ describe("POST /auth/login", () => {
     });
   });
 });
-
-/** The `session` cookie of a response: its value and its attributes. */
-function sessionCookie(res: request.Response) {
-  const header = res.headers["set-cookie"] as unknown as string[] | undefined;
-  const line = header?.find((c) => c.startsWith("session="));
-  if (line === undefined) throw new Error("No session cookie in the response");
-  const [pair, ...attributes] = line.split("; ");
-  return { value: pair!.slice("session=".length), attributes };
-}

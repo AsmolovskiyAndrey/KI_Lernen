@@ -9,22 +9,26 @@ export type AppOptions = {
   cookieSecure: boolean;
 };
 
-/** A client error from body parsing, such as malformed JSON or a body that is too large. */
-function clientError(err: unknown): { status: number; message: string } | null {
+/** Fixed texts for body parser errors, so the client never sees internal messages. */
+const bodyErrorMessages: Record<string, string> = {
+  "entity.parse.failed": "Malformed JSON body",
+  "entity.too.large": "Request body too large",
+};
+
+/**
+ * A client error from body parsing (malformed JSON, a body that is too
+ * large, ...), or `null` for any other error.
+ */
+function requestBodyError(
+  err: unknown,
+): { status: number; message: string } | null {
   if (typeof err !== "object" || err === null) return null;
-  const { status, type, message } = err as {
-    status?: unknown;
-    type?: unknown;
-    message?: unknown;
-  };
+  const { status, type } = err as { status?: unknown; type?: unknown };
   if (typeof status !== "number" || status < 400 || status > 499) return null;
-  if (type === "entity.parse.failed") {
-    return { status, message: "Malformed JSON body" };
-  }
-  return {
-    status,
-    message: typeof message === "string" ? message : "Bad request",
-  };
+  const message =
+    (typeof type === "string" ? bodyErrorMessages[type] : undefined) ??
+    "Invalid request body";
+  return { status, message };
 }
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
@@ -32,9 +36,9 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     next(err);
     return;
   }
-  const client = clientError(err);
-  if (client !== null) {
-    res.status(client.status).json({ error: client.message });
+  const bodyError = requestBodyError(err);
+  if (bodyError !== null) {
+    res.status(bodyError.status).json({ error: bodyError.message });
     return;
   }
   console.error(err);
@@ -48,7 +52,7 @@ export function createApp(db: Db, options: AppOptions): Express {
   app.use(express.json());
 
   app.use(healthRouter(db));
-  app.use(authRouter(db, { cookieSecure: options.cookieSecure }));
+  app.use(authRouter(db, options));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

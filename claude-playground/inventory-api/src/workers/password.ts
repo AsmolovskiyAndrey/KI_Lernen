@@ -19,6 +19,15 @@ function codePointLength(text: string): number {
   return [...text].length;
 }
 
+function isTooLong(password: string): boolean {
+  return codePointLength(password) > MAX_PASSWORD_LENGTH;
+}
+
+const tooLongError: PasswordValidation = {
+  ok: false,
+  error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters`,
+};
+
 /**
  * Checks a new password and returns it normalized to NFC.
  * Length is counted in code points after normalization.
@@ -26,19 +35,13 @@ function codePointLength(text: string): number {
  */
 export function validateNewPassword(raw: string): PasswordValidation {
   const password = normalizePassword(raw);
-  const length = codePointLength(password);
-  if (length < MIN_PASSWORD_LENGTH) {
+  if (codePointLength(password) < MIN_PASSWORD_LENGTH) {
     return {
       ok: false,
       error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
     };
   }
-  if (length > MAX_PASSWORD_LENGTH) {
-    return {
-      ok: false,
-      error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters`,
-    };
-  }
+  if (isTooLong(password)) return tooLongError;
   if (/\p{Cc}/u.test(password)) {
     return { ok: false, error: "Password must not contain control characters" };
   }
@@ -55,12 +58,7 @@ export function validateLoginPassword(raw: string): PasswordValidation {
   if (password === "") {
     return { ok: false, error: "Password must not be empty" };
   }
-  if (codePointLength(password) > MAX_PASSWORD_LENGTH) {
-    return {
-      ok: false,
-      error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters`,
-    };
-  }
+  if (isTooLong(password)) return tooLongError;
   return { ok: true, password };
 }
 

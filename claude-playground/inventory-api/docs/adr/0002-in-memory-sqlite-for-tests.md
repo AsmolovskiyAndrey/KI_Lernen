@@ -14,7 +14,7 @@ Tests must not change the development database and must not depend on each other
 ## Decision
 
 Each test creates its own SQLite database in memory (`:memory:`), applies all migrations,
-and passes the database to `createApp(db)`. The test closes the database afterwards.
+and passes the database to `createApp(db, options)`. The test closes the database afterwards.
 
 ## Consequences
 

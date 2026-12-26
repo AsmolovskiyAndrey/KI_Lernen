@@ -1,41 +1,46 @@
 import { Router } from "express";
+import { z } from "zod";
+import type { AppOptions } from "../app.ts";
 import type { Db } from "../db/client.ts";
 import { createSession, SESSION_TTL_MS } from "../sessions/sessions.ts";
 import { validateLoginPassword } from "../workers/password.ts";
 import { verifyCredentials } from "../workers/worker-accounts.ts";
 
-export const SESSION_COOKIE = "session";
+const SESSION_COOKIE = "session";
 
-export type AuthRouterOptions = { cookieSecure: boolean };
+const loginBodySchema = z.object({ email: z.string(), password: z.string() });
 
 /** Public auth routes: `POST /auth/login`. */
-export function authRouter(db: Db, options: AuthRouterOptions): Router {
+export function authRouter(
+  db: Db,
+  options: Pick<AppOptions, "cookieSecure">,
+): Router {
   const router = Router();
 
   router.post("/auth/login", async (req, res) => {
-    const body: unknown = req.body;
-    const { email, password } =
-      typeof body === "object" && body !== null
-        ? (body as Record<string, unknown>)
-        : {};
-    if (typeof email !== "string" || typeof password !== "string") {
+    const body = loginBodySchema.safeParse(req.body);
+    if (!body.success) {
       res.status(400).json({ error: "Email and password must be strings" });
       return;
     }
-    const checked = validateLoginPassword(password);
+    const checked = validateLoginPassword(body.data.password);
     if (!checked.ok) {
       res.status(400).json({ error: checked.error });
       return;
     }
 
-    const worker = await verifyCredentials(db, email, checked.password);
+    const worker = await verifyCredentials(
+      db,
+      body.data.email,
+      checked.password,
+    );
     if (worker === null) {
       res.status(401).json({ error: "Invalid email or password" });
       return;
     }
 
-    const session = createSession(db, worker.id);
-    res.cookie(SESSION_COOKIE, session.token, {
+    const token = createSession(db, worker.id);
+    res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",
       path: "/",

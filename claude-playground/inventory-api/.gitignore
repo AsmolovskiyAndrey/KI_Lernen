@@ -1,3 +1,5 @@
 node_modules/
 .env
 data/
+# Session cookies saved by curl (README login example)
+cookies.txt
