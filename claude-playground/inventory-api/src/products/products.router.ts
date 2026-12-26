@@ -4,9 +4,11 @@ import type { Db } from "../db/client.ts";
 import {
   createProduct,
   getProduct,
+  InsufficientStockError,
   listProducts,
   ProductError,
   recordReceipt,
+  recordWriteOff,
   type ProductErrorCode,
 } from "./products.ts";
 
@@ -14,6 +16,7 @@ const statusByCode: Record<ProductErrorCode, number> = {
   invalid_input: 400,
   not_found: 404,
   duplicate_sku: 409,
+  insufficient_stock: 409,
 };
 
 /** Answers a `ProductError` with its status; passes any other error on. */
@@ -22,7 +25,11 @@ const productErrorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     next(err);
     return;
   }
-  res.status(statusByCode[err.code]).json({ error: err.message });
+  const body =
+    err instanceof InsufficientStockError
+      ? { error: err.message, stockLevel: err.stockLevel }
+      : { error: err.message };
+  res.status(statusByCode[err.code]).json(body);
 };
 
 /**
@@ -46,6 +53,16 @@ export function productsRouter(db: Db): Router {
 
   router.post("/products/:id/receipts", (req, res) => {
     const movement = recordReceipt(
+      db,
+      req.params.id,
+      req.body,
+      currentWorker(res),
+    );
+    res.status(201).json(movement);
+  });
+
+  router.post("/products/:id/write-offs", (req, res) => {
+    const movement = recordWriteOff(
       db,
       req.params.id,
       req.body,
