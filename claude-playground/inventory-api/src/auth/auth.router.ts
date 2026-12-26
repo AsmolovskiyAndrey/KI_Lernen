@@ -5,7 +5,7 @@ import type { Db } from "../db/client.ts";
 import { createSession, SESSION_TTL_MS } from "../sessions/sessions.ts";
 import { validateLoginPassword } from "../workers/password.ts";
 import { verifyCredentials } from "../workers/worker-accounts.ts";
-import { SESSION_COOKIE } from "./require-auth.ts";
+import { SESSION_COOKIE, sessionCookieOptions } from "./require-auth.ts";
 
 const loginBodySchema = z.object({ email: z.string(), password: z.string() });
 
@@ -40,11 +40,8 @@ export function authRouter(
 
     const token = createSession(db, worker.id);
     res.cookie(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: "strict",
-      path: "/",
+      ...sessionCookieOptions(options.cookieSecure),
       maxAge: SESSION_TTL_MS,
-      secure: options.cookieSecure,
     });
     res.status(200).json(worker);
   });

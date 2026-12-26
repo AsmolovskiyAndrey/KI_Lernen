@@ -95,6 +95,21 @@ The email is case-insensitive and may have surrounding spaces. Errors:
 | `400`  | `{"error":"..."}`                       | Malformed JSON, `email` or `password` missing or not a string, empty password, password over 128 characters |
 | `401`  | `{"error":"Invalid email or password"}` | Unknown email or wrong password (the same answer for both)                                                  |
 
+## Log out
+
+A signed-in worker logs out with the saved cookie. The server deletes this
+session and clears the `session` cookie. Other sessions of the same worker
+(other devices) stay valid.
+
+```sh
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3000/auth/logout
+# HTTP/1.1 204 No Content
+# Set-Cookie: session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Strict
+rm cookies.txt
+```
+
+Without a valid session the answer is `401 {"error":"Unauthorized"}`.
+
 ## Configuration
 
 | Variable        | Default         | Meaning                                                     |

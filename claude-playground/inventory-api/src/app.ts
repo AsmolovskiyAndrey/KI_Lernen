@@ -60,7 +60,7 @@ export function createApp(db: Db, options: AppOptions): Express {
   // Everything below needs a session, including the 404 handler.
   app.use(requireAuth(db));
 
-  app.use(sessionRouter());
+  app.use(sessionRouter(db, options));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

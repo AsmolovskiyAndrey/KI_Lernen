@@ -56,3 +56,10 @@ export function findValidSession(db: Db, token: string): Worker | null {
   }
   return worker;
 }
+
+/** Deletes the session with this plain token. Other sessions stay valid. */
+export function deleteSession(db: Db, token: string): void {
+  db.delete(sessions)
+    .where(eq(sessions.tokenHash, hashToken(token)))
+    .run();
+}
