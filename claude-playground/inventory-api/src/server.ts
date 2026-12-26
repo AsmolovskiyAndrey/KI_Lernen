@@ -1,8 +1,13 @@
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config/env.ts";
 import { openDatabase } from "./db/client.ts";
+import { warmUpLogin } from "./workers/worker-accounts.ts";
 
 const config = loadConfig();
+
+// Before listening, so the first login has the same timing as the later ones.
+await warmUpLogin();
+
 const db = openDatabase(config.DATABASE_URL);
 const app = createApp(db, { cookieSecure: config.COOKIE_SECURE });
 

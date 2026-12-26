@@ -83,6 +83,14 @@ function getDummyHash(): Promise<string> {
 }
 
 /**
+ * Computes the dummy hash now. Call it once at startup, so that the first
+ * login with an unknown email is not slower than the later ones.
+ */
+export async function warmUpLogin(): Promise<void> {
+  await getDummyHash();
+}
+
+/**
  * Checks a login. Returns the worker when the email and password match,
  * otherwise `null`. Runs a hash verification also for an unknown email.
  */
