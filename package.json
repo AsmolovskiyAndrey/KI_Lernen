@@ -1,0 +1,8 @@
+{
+  "name": "rawg",
+  "version": "0.0.0",
+  "private": true,
+  "devDependencies": {
+    "prettier": "3.10.3"
+  }
+}
